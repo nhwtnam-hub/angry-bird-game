@@ -1,0 +1,19 @@
+# Hệ điều hành (OS)
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Trình soạn thảo / IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Biến môi trường & tệp tạm
+.env
+.env.local
+.env.*.local
+*.log
+*.tmp
+*.bak

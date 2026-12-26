@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Angry Birds — Pháo Đài Heo Xanh</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@600;700;800&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div id="app">
+    <canvas id="game-canvas" aria-label="Bàn chơi Angry Birds"></canvas>
+
+    <!-- Minimal Top HUD -->
+    <header class="hud-top">
+      <div class="hud-group">
+        <button id="btn-levels" class="btn" type="button" title="Chọn màn chơi (Esc)">
+          <span id="hud-level-tag" class="level-tag">Màn 1/6</span>
+          <span class="level-sep">/</span>
+          <span id="hud-level-name" class="level-name-text">Đồi Cỏ Đầu Tiên</span>
+        </button>
+
+        <button id="btn-restart" class="btn btn-icon" type="button" title="Chơi lại màn (R)" aria-label="Chơi lại màn">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+            <path d="M3 3v5h5" />
+          </svg>
+        </button>
+
+        <button id="btn-overview" class="btn btn-icon" type="button" title="Thu phóng toàn cảnh (Tab)" aria-label="Xem toàn cảnh">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="11" cy="11" r="7" />
+            <path d="m21 21-4.3-4.3" />
+            <path d="M8 11h6" />
+          </svg>
+        </button>
+
+        <button id="btn-mute" class="btn btn-icon" type="button" title="Bật/tắt toàn bộ âm thanh (M)" aria-label="Âm thanh">
+          <svg id="icon-sound-on" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+            <path d="M15.5 8.5a5 5 0 0 1 0 7" />
+            <path d="M19 5a10 10 0 0 1 0 14" />
+          </svg>
+          <svg id="icon-sound-off" style="display: none" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+            <line x1="22" y1="9" x2="16" y2="15" />
+            <line x1="16" y1="9" x2="22" y2="15" />
+          </svg>
+        </button>
+
+        <button id="btn-music" class="btn btn-icon is-active" type="button" title="Bật/tắt nhạc nền" aria-label="Nhạc nền">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M9 18V5l12-2v13" />
+            <circle cx="6" cy="18" r="3" />
+            <circle cx="18" cy="16" r="3" />
+          </svg>
+        </button>
+
+        <button id="btn-fast-next" class="btn btn-primary" type="button" style="display: none;" title="Bỏ qua chờ và nạp chim tiếp theo (Space)">
+          Bắn tiếp ⏩
+        </button>
+
+        <button id="btn-back-editor" class="btn" type="button" style="display: none;" title="Quay lại chỉnh sửa màn tự tạo">
+          ← Sửa màn
+        </button>
+      </div>
+
+      <!-- Center: Destructometer + Combo + Boss HP Bar -->
+      <div id="hud-center" class="hud-center">
+        <div class="destruct-pill" title="Thanh Hủy Diệt: Đầy 100% sẽ thưởng thêm +1 chim!">
+          <span class="destruct-label">HỦY DIỆT</span>
+          <div class="destruct-track">
+            <div id="destruct-fill" class="destruct-fill" style="width: 0%;"></div>
+          </div>
+          <span class="destruct-reward">+1</span>
+        </div>
+
+        <div id="combo-badge" class="combo-badge hidden">COMBO ×3</div>
+
+        <div id="boss-bar" class="boss-bar hidden" aria-label="Máu Vua Heo">
+          <span class="boss-label">👑 Vua Heo</span>
+          <div class="boss-track">
+            <div id="boss-fill" class="boss-fill" style="width: 100%;"></div>
+          </div>
+          <span id="boss-hp-text" class="boss-hp-text">100%</span>
+        </div>
+      </div>
+
+      <div class="hud-group">
+        <div class="hud-card" aria-label="Số chim và heo còn lại">
+          <span class="count-pill" title="Chim còn lại">
+            <span class="dot-indicator dot-bird"></span>
+            <span id="hud-birds">3</span>
+          </span>
+          <span class="metric-divider"></span>
+          <span class="count-pill" title="Heo còn lại">
+            <span class="dot-indicator dot-pig"></span>
+            <span id="hud-pigs">2/2</span>
+          </span>
+        </div>
+
+        <div class="hud-card" aria-label="Điểm số và sao trực tiếp">
+          <div class="metric-pair">
+            <span class="metric-label">Điểm</span>
+            <span id="hud-score" class="metric-value">0</span>
+          </div>
+          <span id="hud-live-stars" class="live-stars" title="Tiến độ 3 sao màn chơi">
+            <span class="ls-star" data-ls="1">★</span><span class="ls-star" data-ls="2">★</span><span class="ls-star" data-ls="3">★</span>
+          </span>
+          <span class="metric-divider"></span>
+          <div class="metric-pair">
+            <span class="metric-label">Kỷ lục</span>
+            <span id="hud-best" class="metric-value">0</span>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <!-- Cinematic Non-Blocking Event Callout Banner -->
+    <div id="event-banner" class="event-banner hidden" aria-live="polite"></div>
+
+    <!-- Bottom Contextual Bird Tip, Power-Up Dock & Controls -->
+    <footer class="hud-bottom">
+      <div id="bird-tip" class="bird-tip">
+        <span id="bird-swatch" class="bird-swatch" style="background: #D62828"></span>
+        <span id="bird-tip-name" class="bird-tip-name">Chim Đỏ</span>
+        <span id="bird-tip-desc" class="bird-tip-desc">Kéo ná để bắn · Nhấn khi đang bay để dùng kỹ năng</span>
+      </div>
+
+      <div id="powerup-dock" class="powerup-dock" role="toolbar" aria-label="Phép bổ trợ">
+        <button class="pu-btn" type="button" data-pu="duck_rain" title="[1] Mưa Vịt Vàng — Rơi mưa vịt vàng đập nát công trình">
+          <span class="pu-key">1</span><span>Vịt Vàng</span><span class="pu-count" data-pu-count="duck_rain">1</span>
+        </button>
+        <button class="pu-btn" type="button" data-pu="frost" title="[2] Đóng Băng — Biến toàn bộ Gỗ và Đá thành Băng giòn">
+          <span class="pu-key">2</span><span>Đóng Băng</span><span class="pu-count" data-pu-count="frost">1</span>
+        </button>
+        <button class="pu-btn" type="button" data-pu="chili" title="[3] Ớt Cay Nổ — Đốt cháy và kích nổ 1 heo">
+          <span class="pu-key">3</span><span>Ớt Nổ</span><span class="pu-count" data-pu-count="chili">1</span>
+        </button>
+        <button class="pu-btn" type="button" data-pu="laser" title="[4] Tia Ngắm Laser — Đường ngắm siêu xa cho phát bắn tới">
+          <span class="pu-key">4</span><span>Laser</span><span class="pu-count" data-pu-count="laser">1</span>
+        </button>
+        <button class="pu-btn" type="button" data-pu="giant" title="[5] Thuốc Khổng Lồ — Phóng to chim hiện tại ×1.55">
+          <span class="pu-key">5</span><span>Khổng Lồ</span><span class="pu-count" data-pu-count="giant">1</span>
+        </button>
+        <button class="pu-btn pu-btn-epic" type="button" data-pu="mighty_eagle" title="[6] Đại Bàng Huyền Thoại — Lao xuống san phẳng cả pháo đài!">
+          <span class="pu-key">6</span><span>🦅 Đại Bàng</span><span class="pu-count" data-pu-count="mighty_eagle">1</span>
+        </button>
+      </div>
+
+      <div class="shortcut-hint">
+        <span><span class="kbd">Q</span> Đổi chim</span>
+        <span><span class="kbd">Space</span> Kỹ năng</span>
+        <span><span class="kbd">R</span> Chơi lại</span>
+        <span><span class="kbd">Tab</span> Toàn cảnh</span>
+      </div>
+    </footer>
+
+    <!-- Sandbox Editor Floating Toolbar -->
+    <div id="editor-bar" class="editor-bar hidden" role="toolbar" aria-label="Công cụ tạo màn">
+      <div id="editor-tools" class="editor-tools"></div>
+      <div class="editor-actions">
+        <select id="editor-theme" class="editor-select" aria-label="Chủ đề bầu trời">
+          <option value="morning">Sáng sớm</option>
+          <option value="sunset">Hoàng hôn</option>
+          <option value="night">Đêm trăng</option>
+          <option value="space">Vũ trụ (Trọng lực thấp)</option>
+        </select>
+        <button id="btn-editor-template" class="btn" type="button">Mẫu sẵn</button>
+        <button id="btn-editor-clear" class="btn" type="button">Xóa hết</button>
+        <button id="btn-editor-play" class="btn btn-primary" type="button">Chơi thử ▶</button>
+      </div>
+    </div>
+
+    <!-- Level Select Modal -->
+    <div id="menu-overlay" class="overlay">
+      <section class="modal-panel" role="dialog" aria-modal="true" aria-labelledby="menu-title">
+        <div class="menu-layout">
+          <aside class="menu-sidebar">
+            <div>
+              <div class="brand-eyebrow">Vật lý 2D · 8 Màn chơi + Vũ trụ</div>
+              <h1 id="menu-title" class="brand-title">Angry Birds</h1>
+              <p class="brand-sub">
+                Kéo dây ná căn quỹ đạo, dùng phím <strong>1–5</strong> kích hoạt phép bổ trợ, làm đầy Thanh Hủy Diệt để nhận thêm chim thưởng!
+              </p>
+
+              <div style="display: flex; flex-direction: column; gap: 7px; margin-top: 14px;">
+                <button id="btn-quick-play" class="btn btn-primary" type="button" style="width: 100%; height: 38px;">
+                  Vào chơi ngay
+                </button>
+                <button id="btn-endless" class="btn btn-epic-mode" type="button" style="width: 100%; height: 35px;">
+                  ⚡ Tháp Vô Tận (Endless)
+                </button>
+                <button id="btn-open-editor" class="btn" type="button" style="width: 100%; height: 34px;">
+                  Tự tạo màn (Sandbox)
+                </button>
+              </div>
+
+              <div class="bird-roster" style="margin-top: 14px; gap: 6px;">
+                <div class="roster-title">Biệt đội 7 loài chim</div>
+                <div class="roster-item"><span class="bird-swatch" style="background:#D62828"></span><strong>Đỏ</strong><span>Gào xung kích nhẹ</span></div>
+                <div class="roster-item"><span class="bird-swatch" style="background:#2B8FD9"></span><strong>Xanh</strong><span>Tách 3 · Phá Băng</span></div>
+                <div class="roster-item"><span class="bird-swatch" style="background:#F2C12E"></span><strong>Vàng</strong><span>Tăng tốc · Phá Gỗ</span></div>
+                <div class="roster-item"><span class="bird-swatch" style="background:#282A30"></span><strong>Đen</strong><span>Phát nổ · Phá Đá</span></div>
+                <div class="roster-item"><span class="bird-swatch" style="background:#F6F4EE"></span><strong>Trắng</strong><span>Thả trứng nổ</span></div>
+                <div class="roster-item"><span class="bird-swatch" style="background:#16A34A"></span><strong>Boomerang</strong><span>Quay ngược đánh úp</span></div>
+                <div class="roster-item"><span class="bird-swatch" style="background:#991B1B"></span><strong>Khổng Lồ</strong><span>Nghiền nát mọi thứ</span></div>
+              </div>
+            </div>
+          </aside>
+
+          <div class="menu-main">
+            <div class="menu-main-header">
+              <div class="menu-tabs" role="tablist">
+                <button id="tab-levels" class="menu-tab is-active" type="button" role="tab">Màn chơi (8)</button>
+                <button id="tab-shop" class="menu-tab" type="button" role="tab">Xưởng Nâng Cấp</button>
+              </div>
+              <div style="display: flex; align-items: center; gap: 6px;">
+                <button id="btn-unlock-all" class="btn" type="button" style="height: 28px; font-size: 11.5px; padding: 0 8px;">
+                  Mở khóa tất cả
+                </button>
+                <span id="coins-badge" class="total-stars-badge coin-badge" title="Xu Vàng dùng để nâng cấp">🪙 100</span>
+                <span id="golden-egg-badge" class="total-stars-badge" title="Trứng Vàng bí mật đã tìm thấy">🥚 0/5</span>
+                <span id="total-stars-badge" class="total-stars-badge">0 / 24 ★</span>
+              </div>
+            </div>
+            <div id="level-list" class="level-list"></div>
+            <div id="upgrade-list" class="upgrade-list hidden"></div>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <!-- Victory / Defeat Result Modal -->
+    <div id="result-overlay" class="overlay hidden">
+      <section class="modal-panel modal-compact" role="dialog" aria-modal="true" aria-labelledby="result-title">
+        <div class="result-body">
+          <div class="result-header">
+            <div>
+              <div id="result-eyebrow" class="brand-eyebrow">Màn 1 · Hoàn thành</div>
+              <h2 id="result-title" class="result-title">Đồi Cỏ Đầu Tiên</h2>
+              <p id="result-sub" class="result-sub"></p>
+            </div>
+            <div id="result-rank" class="rank-stamp hidden">S+</div>
+          </div>
+
+          <div id="result-stars" class="result-stars"></div>
+          <div id="result-challenge" class="result-challenge hidden"></div>
+
+          <div class="result-stats">
+            <div class="stat-box">
+              <div class="stat-box-label">Điểm màn này</div>
+              <div id="result-score" class="stat-box-val">0</div>
+            </div>
+            <div class="stat-box">
+              <div class="stat-box-label">Điểm cao nhất</div>
+              <div id="result-best" class="stat-box-val">0</div>
+            </div>
+          </div>
+
+          <div class="result-actions">
+            <button id="btn-result-levels" class="btn" type="button">Chọn màn</button>
+            <button id="btn-result-replay" class="btn" type="button">Chơi lại</button>
+            <button id="btn-result-next" class="btn btn-primary" type="button">Màn tiếp theo</button>
+          </div>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <!-- Local offline-safe scripts (works via file:// and HTTP) -->
+  <script src="lib/matter.min.js"></script>
+  <script src="js/config.js"></script>
+  <script src="js/levels.js"></script>
+  <script src="js/audio.js"></script>
+  <script src="js/particles.js"></script>
+  <script src="js/renderer.js"></script>
+  <script src="js/editor.js"></script>
+  <script src="js/endless.js"></script>
+  <script src="js/game.js"></script>
+  <script src="js/ui.js"></script>
+</body>
+</html>
