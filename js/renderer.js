@@ -2324,6 +2324,7 @@ window.AB.Renderer = (function () {
         sling,
         slingLevel,
         aimDots,
+        aiAimDots,
         laserSightActive,
         frostFlashAlpha,
         lastTrailDots,
@@ -2376,6 +2377,24 @@ window.AB.Renderer = (function () {
         drawCometTrail(ctx, currentTrailDots, activeBirds[0].type);
       }
       drawTrajectoryDots(ctx, currentTrailDots, 0.85, false, false);
+
+      // Antigravity AI suggested ballistic ghost trajectory (crisp cyan dotted arc)
+      if (!sling.isDragging && aiAimDots && aiAimDots.length > 0) {
+        ctx.save();
+        for (let i = 0; i < aiAimDots.length; i++) {
+          const d = aiAimDots[i];
+          const frac = i / aiAimDots.length;
+          ctx.globalAlpha = Math.max(0.16, 0.85 - frac * 0.55);
+          ctx.fillStyle = '#06B6D4';
+          ctx.beginPath();
+          ctx.arc(d.x, d.y, 4.2 - frac * 1.4, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = '#ECFEFF';
+          ctx.lineWidth = 1.2;
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
 
       // Live aiming trajectory arc, power gauge & cancel zone
       if (sling.isDragging) {

@@ -58,6 +58,11 @@
           </svg>
         </button>
 
+        <button id="btn-ai-panel" class="btn btn-ai-toggle" type="button" title="Mở bảng Antigravity AI Co-Pilot & Sinh Màn (A)">
+          <span id="ai-status-dot" class="ai-dot"></span>
+          <span>AI</span>
+        </button>
+
         <button id="btn-fast-next" class="btn btn-primary" type="button" style="display: none;" title="Bỏ qua chờ và nạp chim tiếp theo (Space)">
           Bắn tiếp ⏩
         </button>
@@ -120,6 +125,50 @@
 
     <!-- Cinematic Non-Blocking Event Callout Banner -->
     <div id="event-banner" class="event-banner hidden" aria-live="polite"></div>
+
+    <!-- Live AI Shoutcaster Compact Toast -->
+    <div id="ai-commentary" class="ai-commentary hidden" aria-live="polite"></div>
+
+    <!-- Antigravity AI Studio Drawer (Tactician + Auto-Fire + Level Architect) -->
+    <aside id="ai-drawer" class="ai-drawer hidden" aria-label="Trợ lý Antigravity AI">
+      <div class="ai-drawer-header">
+        <div>
+          <div class="ai-drawer-title">Antigravity AI Studio</div>
+          <div id="ai-mode-badge" class="ai-mode-sub">Đang kiểm tra SDK…</div>
+        </div>
+        <button id="btn-ai-close" class="btn btn-icon" type="button" aria-label="Đóng bảng AI" style="width: 28px; height: 28px;">×</button>
+      </div>
+
+      <div class="ai-section">
+        <div class="ai-section-label">1. Chiến Thuật Gia &amp; AI Tự Bắn</div>
+        <div class="ai-btn-row">
+          <button id="btn-ai-analyze" class="btn" type="button" style="flex: 1;">Phân tích góc</button>
+          <button id="btn-ai-fire" class="btn btn-primary" type="button" style="flex: 1;">🚀 AI Tự Bắn</button>
+        </div>
+        <div id="ai-plan-metrics" class="ai-metrics hidden"></div>
+        <pre id="ai-thoughts" class="ai-thoughts">Nhấn "Phân tích góc" để AI quét chiến trường và vẽ quỹ đạo gợi ý màu xanh ngọc, hoặc bấm "AI Tự Bắn" để xem Agent kéo ná tự động.</pre>
+      </div>
+
+      <div class="ai-section">
+        <div class="ai-section-label">2. Kiến Trúc Sư AI (Sinh màn từ câu lệnh)</div>
+        <textarea id="ai-prompt-input" class="ai-textarea" rows="2" placeholder="VD: Lâu đài băng vũ trụ 3 tầng có Vua Heo, 2 thùng TNT và bong bóng bay…"></textarea>
+        <div class="ai-preset-row">
+          <button class="ai-chip" type="button" data-ai-preset="Lâu đài băng 3 tầng có Vua Heo và 2 thùng TNT">Lâu đài Băng</button>
+          <button class="ai-chip" type="button" data-ai-preset="Trạm vũ trụ không gian 3 tầng có Vua Heo, lò xo và bong bóng TNT">Trạm Vũ Trụ</button>
+          <button class="ai-chip" type="button" data-ai-preset="Pháo đài đá hoàng hôn có quạt gió, dây xích đá lăn và 2 thùng TNT">Pháo đài Gió</button>
+        </div>
+        <button id="btn-ai-generate" class="btn btn-primary" type="button" style="width: 100%; margin-top: 8px;">
+          Tạo &amp; Chơi Màn AI
+        </button>
+      </div>
+
+      <div class="ai-section ai-footer-row">
+        <label class="ai-toggle-label">
+          <input id="chk-ai-shoutcast" type="checkbox" checked />
+          <span>Bình luận viên AI trực tiếp</span>
+        </label>
+      </div>
+    </aside>
 
     <!-- Bottom Contextual Bird Tip, Power-Up Dock & Controls -->
     <footer class="hud-bottom">
@@ -279,6 +328,7 @@
   <script src="js/renderer.js"></script>
   <script src="js/editor.js"></script>
   <script src="js/endless.js"></script>
+  <script src="js/antigravity.js"></script>
   <script src="js/game.js"></script>
   <script src="js/ui.js"></script>
 </body>

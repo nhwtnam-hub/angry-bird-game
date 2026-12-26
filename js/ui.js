@@ -19,6 +19,20 @@ window.AB.UI = (function () {
     els.btnOverview = document.getElementById('btn-overview');
     els.btnMute = document.getElementById('btn-mute');
     els.btnMusic = document.getElementById('btn-music');
+    els.btnAiPanel = document.getElementById('btn-ai-panel');
+    els.aiStatusDot = document.getElementById('ai-status-dot');
+    els.aiDrawer = document.getElementById('ai-drawer');
+    els.btnAiClose = document.getElementById('btn-ai-close');
+    els.aiModeBadge = document.getElementById('ai-mode-badge');
+    els.btnAiAnalyze = document.getElementById('btn-ai-analyze');
+    els.btnAiFire = document.getElementById('btn-ai-fire');
+    els.aiPlanMetrics = document.getElementById('ai-plan-metrics');
+    els.aiThoughts = document.getElementById('ai-thoughts');
+    els.aiPromptInput = document.getElementById('ai-prompt-input');
+    els.btnAiGenerate = document.getElementById('btn-ai-generate');
+    els.aiPresetChips = Array.from(document.querySelectorAll('.ai-chip'));
+    els.chkAiShoutcast = document.getElementById('chk-ai-shoutcast');
+    els.aiCommentary = document.getElementById('ai-commentary');
     els.btnFastNext = document.getElementById('btn-fast-next');
     els.btnBackEditor = document.getElementById('btn-back-editor');
     els.iconSoundOn = document.getElementById('icon-sound-on');
@@ -252,6 +266,83 @@ window.AB.UI = (function () {
   let targetScore = 0;
   let scoreRaf = null;
   let bannerTimeout = null;
+  let commentaryTimeout = null;
+
+  function showCommentary(text) {
+    if (!els.aiCommentary || !text) return;
+    els.aiCommentary.textContent = `🎙️ ${text}`;
+    els.aiCommentary.classList.remove('hidden');
+    if (commentaryTimeout) clearTimeout(commentaryTimeout);
+    commentaryTimeout = setTimeout(() => {
+      els.aiCommentary.classList.add('hidden');
+    }, 3400);
+  }
+
+  async function refreshAIStatus() {
+    if (!window.AB.Antigravity || !els.aiModeBadge) return;
+    const status = await window.AB.Antigravity.checkBridgeHealth();
+    els.aiModeBadge.textContent = status.sdkStatusText;
+    if (els.aiStatusDot) els.aiStatusDot.classList.toggle('is-sdk', status.sdkConnected);
+  }
+
+  function toggleAIDrawer(forceState) {
+    if (!els.aiDrawer) return;
+    const shouldOpen = forceState !== undefined ? forceState : els.aiDrawer.classList.contains('hidden');
+    els.aiDrawer.classList.toggle('hidden', !shouldOpen);
+    if (els.btnAiPanel) els.btnAiPanel.classList.toggle('is-active', shouldOpen);
+    if (shouldOpen) refreshAIStatus();
+    else Game.clearAIPreview();
+  }
+
+  async function runAIAnalysis(autoFire = false) {
+    const AG = window.AB.Antigravity;
+    if (!AG) return;
+    const snap = Game.getBattlefieldSnapshot();
+    if (!snap.loadedBird) {
+      els.aiThoughts.textContent = 'Đang chờ nạp chim lên ná để phân tích…';
+      return;
+    }
+    els.btnAiAnalyze.disabled = true;
+    els.btnAiFire.disabled = true;
+    els.aiThoughts.textContent = '🤖 Antigravity Agent đang quét chiến trường & mô phỏng đạn đạo…';
+    try {
+      const result = await AG.analyzeBattlefield(snap);
+      const plan = result.plan;
+      els.aiThoughts.textContent =
+        (result.thoughts ? `${result.thoughts}\n\n` : '') +
+        `💡 ${plan.reasoning_vi || ''}`;
+      els.aiPlanMetrics.textContent = `Mục tiêu: ${plan.target_label} · Góc ${Math.round(plan.angle_deg)}° · Lực ${Math.round(plan.power_pct)}%`;
+      els.aiPlanMetrics.classList.remove('hidden');
+      Game.previewAIShot(plan.angle_deg, plan.power_pct);
+
+      if (autoFire) {
+        Game.executeAIShot(plan);
+      }
+    } finally {
+      els.btnAiAnalyze.disabled = false;
+      els.btnAiFire.disabled = false;
+    }
+  }
+
+  async function runAIArchitect() {
+    const AG = window.AB.Antigravity;
+    if (!AG) return;
+    const prompt = els.aiPromptInput.value.trim() || 'Lâu đài băng 3 tầng có Vua Heo và 2 thùng TNT';
+    els.btnAiGenerate.disabled = true;
+    els.btnAiGenerate.textContent = 'Đang thiết kế…';
+    els.aiThoughts.textContent = `🏗️ Antigravity Architect Agent đang dựng bản vẽ: "${prompt}"…`;
+    try {
+      const res = await AG.generateFortressLevel(prompt);
+      els.aiThoughts.textContent =
+        (res.thoughts ? `${res.thoughts}\n\n` : '') +
+        `✅ Đã dựng màn "${res.levelDef.name}" (${res.levelDef.blocks.length} khối, ${res.levelDef.pigs.length} heo).`;
+      hideAllModals();
+      Game.startCustomBlueprint(res.levelDef);
+    } finally {
+      els.btnAiGenerate.disabled = false;
+      els.btnAiGenerate.textContent = 'Tạo & Chơi Màn AI';
+    }
+  }
 
   function showEventBanner(text, tone = 'gold') {
     if (!els.eventBanner) return;
@@ -280,6 +371,8 @@ window.AB.UI = (function () {
     const totalLevels = window.AB.LEVELS.length;
     els.hudLevelTag.textContent = data.isCustom
       ? 'Sandbox'
+      : data.level && data.level.isAI
+      ? 'AI Map'
       : data.isEndless
       ? `Tầng ${data.endlessWave}`
       : `Màn ${data.level.id}/${totalLevels}`;
@@ -454,6 +547,28 @@ window.AB.UI = (function () {
     els.btnOverview.addEventListener('click', () => Game.toggleOverview());
     els.btnMute.addEventListener('click', () => Game.toggleMute());
     if (els.btnMusic) els.btnMusic.addEventListener('click', () => Game.toggleMusic());
+    if (els.btnAiPanel) els.btnAiPanel.addEventListener('click', () => toggleAIDrawer());
+    if (els.btnAiClose) els.btnAiClose.addEventListener('click', () => toggleAIDrawer(false));
+    if (els.btnAiAnalyze) els.btnAiAnalyze.addEventListener('click', () => runAIAnalysis(false));
+    if (els.btnAiFire) els.btnAiFire.addEventListener('click', () => runAIAnalysis(true));
+    if (els.btnAiGenerate) els.btnAiGenerate.addEventListener('click', () => runAIArchitect());
+    for (let i = 0; i < els.aiPresetChips.length; i++) {
+      const chip = els.aiPresetChips[i];
+      chip.addEventListener('click', () => {
+        els.aiPromptInput.value = chip.dataset.aiPreset || '';
+        runAIArchitect();
+      });
+    }
+    if (els.chkAiShoutcast) {
+      els.chkAiShoutcast.addEventListener('change', (e) => {
+        if (window.AB.Antigravity) window.AB.Antigravity.setShoutcasterEnabled(e.target.checked);
+      });
+    }
+    window.addEventListener('keydown', (e) => {
+      if (e.code === 'KeyA' && document.activeElement !== els.aiPromptInput) {
+        toggleAIDrawer();
+      }
+    });
     els.btnFastNext.addEventListener('click', () => Game.skipSettle());
     els.btnBackEditor.addEventListener('click', () => {
       hideAllModals();
@@ -532,8 +647,14 @@ window.AB.UI = (function () {
       onVictory: showVictory,
       onDefeat: showDefeat,
       onEventBanner: showEventBanner,
+      onGameEvent: async (ev) => {
+        if (!window.AB.Antigravity) return;
+        const line = await window.AB.Antigravity.getCommentary(ev);
+        if (line) showCommentary(line);
+      },
       onToggleLevelMenu: toggleMenu,
     });
+    refreshAIStatus();
     openMenu();
   });
 })();

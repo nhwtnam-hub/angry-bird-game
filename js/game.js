@@ -100,9 +100,21 @@ window.AB.Game = (function () {
 
   // Trajectory trails
   let aimDots = [];
+  let aiAimDots = [];
   let lastTrailDots = [];
   let currentTrailDots = [];
   let lastTrailSamplePos = null;
+
+  // Antigravity AI auto-shot animation & scheduled mid-air ability state
+  const aiShot = {
+    active: false,
+    elapsedMs: 0,
+    durationMs: 540,
+    targetPx: SLING.X,
+    targetPy: SLING.Y,
+    abilityDelayMs: 0,
+    abilityTimeout: null,
+  };
 
   // Camera state
   const cam = {
@@ -239,6 +251,19 @@ window.AB.Game = (function () {
     if (uiCallbacks.onEventBanner) uiCallbacks.onEventBanner(text, tone);
   }
 
+  function emitGameEvent(type, details = {}) {
+    if (uiCallbacks.onGameEvent) {
+      uiCallbacks.onGameEvent({
+        type,
+        levelName: activeLevelDef ? activeLevelDef.name : '',
+        score,
+        combo: comboCount,
+        pigsLeft: pigs.filter((p) => !p.dead).length,
+        ...details,
+      });
+    }
+  }
+
   function addDestructionCharge(points, worldX, worldY) {
     if (points <= 0 || gameState === STATE.VICTORY || gameState === STATE.DEFEAT) return;
     destructProgress += points * getUpgradeMult('charge');
@@ -268,6 +293,7 @@ window.AB.Game = (function () {
       }
       if (comboCount === 5 || comboCount === 10 || comboCount === 15) {
         emitEventBanner(`⚡ SIÊU COMBO ×${comboCount}!`, 'fire');
+        emitGameEvent('combo', { combo: comboCount });
       }
     }
   }
@@ -463,6 +489,12 @@ window.AB.Game = (function () {
     shakeAmp = 0;
 
     aimDots = [];
+    aiAimDots = [];
+    aiShot.active = false;
+    if (aiShot.abilityTimeout) {
+      clearTimeout(aiShot.abilityTimeout);
+      aiShot.abilityTimeout = null;
+    }
     lastTrailDots = [];
     currentTrailDots = [];
     lastTrailSamplePos = null;
@@ -846,6 +878,7 @@ window.AB.Game = (function () {
     sling.jitterY = 0;
     sling.pointerId = null;
     aimDots = [];
+    aiAimDots = [];
     loadedBird = null;
     slowMoUsedThisShot = false;
 
@@ -1319,6 +1352,7 @@ window.AB.Game = (function () {
         Particles.spawnRing(pos.x, pos.y, 20, 145, '#EF4444', 0.45);
         Particles.spawnComicBurst(pos.x, pos.y - 36, 'NỔI GIẬN!', '#FCA5A5', 1.0);
         emitEventBanner('👑 VUA HEO NỔI GIẬN! HẠ GỤC NGAY!', 'fire');
+        emitGameEvent('boss_rage');
         addShake(9);
         notifyHUD();
       }
@@ -1567,6 +1601,7 @@ window.AB.Game = (function () {
     if (alivePigs >= pigsAtShotStart && alivePigs > 0) {
       pigTauntTimer = 1.65;
       Audio.playPigHit();
+      emitGameEvent('miss');
     }
 
     if (loadNextBirdIntoSlingshot()) {
@@ -1878,6 +1913,7 @@ window.AB.Game = (function () {
       eagle.flashAlpha = 0;
       Audio.playEagleScreech();
       emitEventBanner('🦅 ĐẠI BÀNG HUYỀN THOẠI XUẤT KÍCH!', 'fire');
+      emitGameEvent('mighty_eagle');
       focusOnOverview();
       notifyHUD();
       return true;
@@ -2019,6 +2055,32 @@ window.AB.Game = (function () {
       shakeAmp *= CFG.JUICE.SHAKE_DECAY;
     } else {
       shakeAmp = 0;
+    }
+
+    // Smooth Antigravity AI auto-draw & launch animation
+    if (aiShot.active) {
+      if (gameState !== STATE.AIMING || !loadedBird) {
+        aiShot.active = false;
+      } else {
+        aiShot.elapsedMs += dtMs;
+        const t = Math.min(1, aiShot.elapsedMs / aiShot.durationMs);
+        const ease = 1 - Math.pow(1 - t, 3);
+        const px = SLING.X + (aiShot.targetPx - SLING.X) * ease;
+        const py = SLING.Y + (aiShot.targetPy - SLING.Y) * ease;
+        sling.isDragging = true;
+        updateSlingPull(px, py);
+        if (t >= 1) {
+          aiShot.active = false;
+          const delay = aiShot.abilityDelayMs;
+          launchLoadedBird();
+          if (delay > 80) {
+            aiShot.abilityTimeout = setTimeout(() => {
+              aiShot.abilityTimeout = null;
+              triggerActiveBirdAbility();
+            }, delay);
+          }
+        }
+      }
     }
 
     // Slingshot band spring return when not dragging, or subtle full-draw jitter + continuous stretch audio
@@ -2643,6 +2705,7 @@ window.AB.Game = (function () {
       sling,
       slingLevel: (progress.upgrades && progress.upgrades.sling) || 0,
       aimDots,
+      aiAimDots,
       laserSightActive,
       frostFlashAlpha,
       lastTrailDots,
@@ -2763,6 +2826,116 @@ window.AB.Game = (function () {
     },
 
     activatePowerUp,
+
+    // =========================================================================
+    // GOOGLE ANTIGRAVITY AI AGENT BRIDGE API
+    // =========================================================================
+    getBattlefieldSnapshot() {
+      const lvl = activeLevelDef || window.AB.LEVELS[currentLevelIdx];
+      return {
+        state: gameState,
+        levelId: lvl.id,
+        levelName: lvl.name,
+        theme: currentTheme,
+        gravityY: levelGravityY,
+        loadedBird: loadedBird ? loadedBird.type : null,
+        birdQueue: birdQueue.slice(),
+        sling: {
+          x: SLING.X,
+          y: SLING.Y,
+          maxPull: SLING.MAX_PULL,
+          launchPower: SLING.LAUNCH_POWER * getUpgradeMult('sling'),
+        },
+        pigs: pigs
+          .filter((p) => !p.dead)
+          .map((p) => ({
+            tier: p.tier,
+            x: Math.round(p.body.position.x),
+            y: Math.round(p.body.position.y),
+            hp: Math.round(p.hp),
+            maxHp: p.maxHp,
+          })),
+        tnt: blocks
+          .filter((b) => !b.dead && b.material === 'tnt')
+          .map((b) => ({
+            x: Math.round(b.body.position.x),
+            y: Math.round(b.body.position.y),
+          })),
+        goldenEggs: blocks
+          .filter((b) => !b.dead && b.material === 'golden_egg')
+          .map((b) => ({
+            x: Math.round(b.body.position.x),
+            y: Math.round(b.body.position.y),
+          })),
+        balloons: balloons
+          .filter((b) => !b.popped)
+          .map((b) => ({ x: Math.round(b.x), y: Math.round(b.y) })),
+        chains: chains
+          .filter((c) => !c.severed && c.payload && !c.payload.dead)
+          .map((c) => ({
+            x: Math.round((c.anchorX + c.payload.body.position.x) * 0.5),
+            y: Math.round((c.anchorY + c.payload.body.position.y) * 0.5),
+          })),
+        fans: fans.map((f) => ({ x: f.x, y: f.y, dirX: f.dirX, dirY: f.dirY, range: f.range, width: f.width, force: f.force })),
+        gravityWells: gravityWells.map((g) => ({ x: g.x, y: g.y, radius: g.radius, coreRadius: g.coreRadius, strength: g.strength })),
+        availableSpells: Object.keys(powerupCharges).filter((k) => powerupCharges[k] > 0),
+      };
+    },
+
+    previewAIShot(angleDeg, powerPct) {
+      if (!loadedBird) {
+        aiAimDots = [];
+        return;
+      }
+      const rad = (angleDeg * Math.PI) / 180;
+      const pull = SLING.MAX_PULL * Math.max(0.25, Math.min(1, powerPct / 100));
+      const px = SLING.X - Math.cos(rad) * pull;
+      const py = Math.min(WORLD.GROUND_Y - 26, SLING.Y + Math.sin(rad) * pull);
+      const slingPower = SLING.LAUNCH_POWER * getUpgradeMult('sling');
+      aiAimDots = computeAimDots(px, py, (SLING.X - px) * slingPower, (SLING.Y - py) * slingPower);
+    },
+
+    clearAIPreview() {
+      aiAimDots = [];
+    },
+
+    executeAIShot(plan) {
+      if (!plan || gameState === STATE.MENU || gameState === STATE.VICTORY || gameState === STATE.DEFEAT) return false;
+      if (gameState === STATE.INTRO_PAN) {
+        gameState = STATE.AIMING;
+        focusOnSlingshot();
+      }
+      if (gameState !== STATE.AIMING || !loadedBird || aiShot.active) return false;
+
+      Audio.unlock();
+      // Optionally activate recommended non-destructive buff spell (laser/giant) if requested
+      if (plan.recommended_spell && plan.recommended_spell !== 'none' && powerupCharges[plan.recommended_spell] > 0) {
+        if (plan.recommended_spell === 'frost' || plan.recommended_spell === 'giant' || plan.recommended_spell === 'laser') {
+          activatePowerUp(plan.recommended_spell);
+        }
+      }
+
+      const angleDeg = Math.max(8, Math.min(76, Number(plan.angle_deg) || 40));
+      const powerPct = Math.max(35, Math.min(100, Number(plan.power_pct) || 85));
+      const rad = (angleDeg * Math.PI) / 180;
+      const pull = SLING.MAX_PULL * (powerPct / 100);
+
+      aiShot.targetPx = SLING.X - Math.cos(rad) * pull;
+      aiShot.targetPy = Math.min(WORLD.GROUND_Y - 26, SLING.Y + Math.sin(rad) * pull);
+      aiShot.elapsedMs = 0;
+      aiShot.abilityDelayMs = Math.max(0, Number(plan.ability_delay_ms) || 0);
+      aiShot.active = true;
+      cam.overviewMode = false;
+      cam.manualPan = false;
+      Audio.startStretchLoop();
+      return true;
+    },
+
+    startCustomBlueprint(levelDef) {
+      Audio.unlock();
+      Audio.playClick();
+      loadLevel(0, false, levelDef);
+    },
 
     nextLevel() {
       Audio.unlock();
