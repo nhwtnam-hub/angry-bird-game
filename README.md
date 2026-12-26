@@ -2,6 +2,8 @@
 
 Trò chơi Angry Bird chạy trực tiếp trên trình duyệt web, sử dụng thư viện vật lý **Matter.js**.
 
+👉 **[Bấm vào đây để chơi trực tiếp trên trình duyệt](https://nhwtnam-hub.github.io/angry-bird-game/)**
+
 ## Cách chơi
 
 Mở tệp `index.html` bằng trình duyệt web (nhấn đúp trực tiếp để chơi).
