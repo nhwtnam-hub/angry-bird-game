@@ -105,15 +105,20 @@ window.AB.Game = (function () {
   let currentTrailDots = [];
   let lastTrailSamplePos = null;
 
-  // Antigravity AI auto-shot animation & scheduled mid-air ability state
+  // Antigravity AI auto-shot animation & physics-synced mid-air ability state
   const aiShot = {
     active: false,
     elapsedMs: 0,
-    durationMs: 540,
+    durationMs: 480,
     targetPx: SLING.X,
     targetPy: SLING.Y,
+    abilityMode: 'none', // 'none' | 'time' | 'x_reach' | 'near_target'
     abilityDelayMs: 0,
-    abilityTimeout: null,
+    abilityTriggerX: 0,
+    abilityTargetX: 0,
+    abilityTargetY: 0,
+    flightAbilityArmed: false,
+    flightElapsedMs: 0,
   };
 
   // Camera state
@@ -491,10 +496,7 @@ window.AB.Game = (function () {
     aimDots = [];
     aiAimDots = [];
     aiShot.active = false;
-    if (aiShot.abilityTimeout) {
-      clearTimeout(aiShot.abilityTimeout);
-      aiShot.abilityTimeout = null;
-    }
+    aiShot.flightAbilityArmed = false;
     lastTrailDots = [];
     currentTrailDots = [];
     lastTrailSamplePos = null;
@@ -1298,6 +1300,7 @@ window.AB.Game = (function () {
     const massFactor = Math.min(2.6, Math.max(0.55, Math.sqrt(hitterMass / Math.max(0.5, target.body.mass))));
 
     // Direct Pig Headshot Critical Strike & Spring-Bounce Trick-Shot bonuses!
+    let speciesMult = 1.0;
     if (hitter && hitter.kind === 'bird') {
       const m = CFG.BIRDS[hitter.type].multipliers;
       speciesMult = target.kind === 'pig' ? m.pig : (m[target.material] || 1.0);
@@ -2071,14 +2074,35 @@ window.AB.Game = (function () {
         updateSlingPull(px, py);
         if (t >= 1) {
           aiShot.active = false;
-          const delay = aiShot.abilityDelayMs;
+          const shouldArm = aiShot.abilityMode !== 'none';
           launchLoadedBird();
-          if (delay > 80) {
-            aiShot.abilityTimeout = setTimeout(() => {
-              aiShot.abilityTimeout = null;
-              triggerActiveBirdAbility();
-            }, delay);
-          }
+          aiShot.flightAbilityArmed = shouldArm;
+          aiShot.flightElapsedMs = 0;
+        }
+      }
+    }
+
+    // Physics-frame-accurate mid-air ability trigger for AI shots (immune to slow-mo/lag!)
+    if (aiShot.flightAbilityArmed) {
+      const lead = activeBirds[0];
+      if (!lead || lead.dead || lead.abilityUsed || (lead.type !== 'black' && lead.hasImpacted)) {
+        aiShot.flightAbilityArmed = false;
+      } else {
+        aiShot.flightElapsedMs += simDtMs;
+        const bx = lead.body.position.x;
+        const by = lead.body.position.y;
+        let fireNow = false;
+        if (aiShot.abilityMode === 'x_reach' && bx >= aiShot.abilityTriggerX) {
+          fireNow = true;
+        } else if (aiShot.abilityMode === 'near_target') {
+          const d = Math.hypot(bx - aiShot.abilityTargetX, by - aiShot.abilityTargetY);
+          if (d <= 68 || aiShot.flightElapsedMs >= aiShot.abilityDelayMs) fireNow = true;
+        } else if (aiShot.abilityMode === 'time' && aiShot.flightElapsedMs >= aiShot.abilityDelayMs) {
+          fireNow = true;
+        }
+        if (fireNow) {
+          aiShot.flightAbilityArmed = false;
+          triggerActiveBirdAbility();
         }
       }
     }
@@ -2850,10 +2874,25 @@ window.AB.Game = (function () {
           .filter((p) => !p.dead)
           .map((p) => ({
             tier: p.tier,
+            radius: p.radius,
             x: Math.round(p.body.position.x),
             y: Math.round(p.body.position.y),
             hp: Math.round(p.hp),
             maxHp: p.maxHp,
+          })),
+        blocks: blocks
+          .filter((b) => !b.dead)
+          .map((b) => ({
+            mat: b.material,
+            shape: b.shape || 'rect',
+            x: Math.round(b.body.position.x),
+            y: Math.round(b.body.position.y),
+            w: Math.round(b.w),
+            h: Math.round(b.h),
+            radius: Math.round(b.radius || 24),
+            angle: Number(b.body.angle.toFixed(3)),
+            hp: Math.round(b.hp),
+            maxHp: b.maxHp,
           })),
         tnt: blocks
           .filter((b) => !b.dead && b.material === 'tnt')
@@ -2869,22 +2908,47 @@ window.AB.Game = (function () {
           })),
         balloons: balloons
           .filter((b) => !b.popped)
-          .map((b) => ({ x: Math.round(b.x), y: Math.round(b.y) })),
+          .map((b) => ({ x: Math.round(b.x), y: Math.round(b.y), radius: b.radius })),
+        bumpers: bumpers.map((bp) => ({
+          x: Math.round(bp.body.position.x),
+          y: Math.round(bp.body.position.y),
+          w: bp.w,
+          h: bp.h,
+          angle: bp.angle || 0,
+        })),
         chains: chains
           .filter((c) => !c.severed && c.payload && !c.payload.dead)
           .map((c) => ({
+            anchorX: Math.round(c.anchorX),
+            anchorY: Math.round(c.anchorY),
+            endX: Math.round(c.payload.body.position.x),
+            endY: Math.round(c.payload.body.position.y),
             x: Math.round((c.anchorX + c.payload.body.position.x) * 0.5),
             y: Math.round((c.anchorY + c.payload.body.position.y) * 0.5),
           })),
         fans: fans.map((f) => ({ x: f.x, y: f.y, dirX: f.dirX, dirY: f.dirY, range: f.range, width: f.width, force: f.force })),
         gravityWells: gravityWells.map((g) => ({ x: g.x, y: g.y, radius: g.radius, coreRadius: g.coreRadius, strength: g.strength })),
         availableSpells: Object.keys(powerupCharges).filter((k) => powerupCharges[k] > 0),
+        upgrades: { ...(progress.upgrades || {}) },
       };
     },
 
-    previewAIShot(angleDeg, powerPct) {
+    selectBirdType(birdType) {
+      if (gameState !== STATE.AIMING || !loadedBird || sling.isDragging) return false;
+      if (loadedBird.type === birdType) return true;
+      const idx = birdQueue.indexOf(birdType);
+      if (idx === -1) return false;
+      swapBirdFromQueue(idx);
+      return true;
+    },
+
+    previewAIShot(angleDeg, powerPct, customDots = null) {
       if (!loadedBird) {
         aiAimDots = [];
+        return;
+      }
+      if (Array.isArray(customDots) && customDots.length > 0) {
+        aiAimDots = customDots;
         return;
       }
       const rad = (angleDeg * Math.PI) / 180;
@@ -2908,14 +2972,21 @@ window.AB.Game = (function () {
       if (gameState !== STATE.AIMING || !loadedBird || aiShot.active) return false;
 
       Audio.unlock();
-      // Optionally activate recommended non-destructive buff spell (laser/giant) if requested
+
+      // Smart tactical bird swap if the AI chose a better species in the queue!
+      if (plan.recommended_bird && plan.recommended_bird !== loadedBird.type) {
+        const idx = birdQueue.indexOf(plan.recommended_bird);
+        if (idx !== -1) swapBirdFromQueue(idx);
+      }
+
+      // Optionally activate recommended buff spell if requested
       if (plan.recommended_spell && plan.recommended_spell !== 'none' && powerupCharges[plan.recommended_spell] > 0) {
         if (plan.recommended_spell === 'frost' || plan.recommended_spell === 'giant' || plan.recommended_spell === 'laser') {
           activatePowerUp(plan.recommended_spell);
         }
       }
 
-      const angleDeg = Math.max(8, Math.min(76, Number(plan.angle_deg) || 40));
+      const angleDeg = Math.max(6, Math.min(78, Number(plan.angle_deg) || 40));
       const powerPct = Math.max(35, Math.min(100, Number(plan.power_pct) || 85));
       const rad = (angleDeg * Math.PI) / 180;
       const pull = SLING.MAX_PULL * (powerPct / 100);
@@ -2923,7 +2994,12 @@ window.AB.Game = (function () {
       aiShot.targetPx = SLING.X - Math.cos(rad) * pull;
       aiShot.targetPy = Math.min(WORLD.GROUND_Y - 26, SLING.Y + Math.sin(rad) * pull);
       aiShot.elapsedMs = 0;
+      aiShot.abilityMode = plan.ability_mode || (plan.ability_delay_ms > 80 ? 'time' : 'none');
       aiShot.abilityDelayMs = Math.max(0, Number(plan.ability_delay_ms) || 0);
+      aiShot.abilityTriggerX = Number(plan.ability_trigger_x) || 0;
+      aiShot.abilityTargetX = Number(plan.ability_target_x) || 0;
+      aiShot.abilityTargetY = Number(plan.ability_target_y) || 0;
+      aiShot.flightAbilityArmed = false;
       aiShot.active = true;
       cam.overviewMode = false;
       cam.manualPan = false;

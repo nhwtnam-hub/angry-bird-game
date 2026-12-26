@@ -64,8 +64,14 @@ PORT = int(os.environ.get("AB_BRIDGE_PORT", "8787"))
 class ShotPlan(pydantic.BaseModel):
   """Validated ballistic shot recommendation returned by the Tactician Agent."""
 
+  recommended_bird: Literal[
+      "red", "blue", "yellow", "black", "white", "green", "terence"
+  ] = pydantic.Field(
+      default="red",
+      description="Loài chim tốt nhất nên chọn từ ná hoặc hàng đợi cho cú bắn này.",
+  )
   target_label: str = pydantic.Field(
-      description="Tên mục tiêu ưu tiên (vd: Thùng TNT tầng 1, Vua Heo, Bong bóng TNT)."
+      description="Tên mục tiêu ưu tiên (vd: Phá trụ gỗ tầng 1, Thả trứng vào Vua Heo, Kích nổ TNT)."
   )
   angle_deg: float = pydantic.Field(
       ge=5.0,
@@ -146,10 +152,12 @@ def inspect_battlefield_summary(ctx: ToolContext) -> str:
           "birdQueue": snap.get("birdQueue", []),
           "sling": snap.get("sling"),
           "pigs": snap.get("pigs", []),
+          "block_count": len(snap.get("blocks", [])),
           "tnt": snap.get("tnt", []),
           "balloons": snap.get("balloons", []),
           "chains": snap.get("chains", []),
           "availableSpells": snap.get("availableSpells", []),
+          "physicsBestCandidate": snap.get("physicsBestCandidate"),
       },
       ensure_ascii=False,
   )
@@ -249,19 +257,17 @@ class AntigravityGameRuntime:
 
     si = types.TemplatedSystemInstructions(
         identity=(
-            "Bạn là Chỉ Huy Chiến Thuật Angry Birds chuyên nghiệp, chạy trên Google Antigravity SDK. "
-            "Luôn gọi `inspect_battlefield_summary` trước, chọn mục tiêu giá trị cao nhất "
-            "(ưu tiên TNT > Bong Bóng TNT > Vua Heo > Heo thường), rồi gọi `simulate_ballistic_candidates` "
-            "để tính góc và lực bắn chính xác tuyệt đối."
+            "Bạn là Chỉ Huy Chiến Thuật Angry Birds cấp Đại Kiện Tướng, chạy trên Google Antigravity SDK. "
+            "Luôn gọi `inspect_battlefield_summary` trước — đọc kỹ `physicsBestCandidate` (kết quả mô phỏng va chạm OBB 2 vòng đã kiểm chứng vượt tường/phá trụ/bật lò xo/thả trứng) "
+            "và chọn chim khắc hệ tốt nhất từ `loadedBird` hoặc `birdQueue`."
         ),
         sections=[
             types.SystemInstructionSection(
                 title="tactical_rules",
                 content=(
-                    "- Luôn ưu tiên phá TNT hoặc bong bóng treo TNT để tạo chuỗi nổ dây chuyền.\n"
-                    "- Nếu chim là 'blue' (tách 3) hoặc 'yellow' (tăng tốc), đặt ability_delay_ms khoảng 55%-70% flight_ms.\n"
-                    "- Nếu chim là 'white' (thả trứng) hoặc 'black' (bom), đặt ability_delay_ms khoảng 82%-95% flight_ms.\n"
-                    "- Trả lời reasoning_vi ngắn gọn, hào hứng bằng tiếng Việt."
+                    "- Không bao giờ bắn thẳng vào tường đá dày bằng chim yếu (blue/red); ưu tiên chọn `physicsBestCandidate` đã né tường, phá trụ chịu lực, cắt xích, thả trứng hoặc bật lò xo.\n"
+                    "- Có thể đề xuất `recommended_bird` khác trong `birdQueue` để khắc hệ (blue→ice, yellow→wood, black/terence→stone).\n"
+                    "- Trả lời reasoning_vi cực sắc sảo, súc tích bằng tiếng Việt (1-2 câu)."
                 ),
             )
         ],

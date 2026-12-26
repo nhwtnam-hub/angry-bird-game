@@ -26,6 +26,7 @@ window.AB.UI = (function () {
     els.aiModeBadge = document.getElementById('ai-mode-badge');
     els.btnAiAnalyze = document.getElementById('btn-ai-analyze');
     els.btnAiFire = document.getElementById('btn-ai-fire');
+    els.btnAiAutoplay = document.getElementById('btn-ai-autoplay');
     els.aiPlanMetrics = document.getElementById('ai-plan-metrics');
     els.aiThoughts = document.getElementById('ai-thoughts');
     els.aiPromptInput = document.getElementById('ai-prompt-input');
@@ -267,6 +268,38 @@ window.AB.UI = (function () {
   let scoreRaf = null;
   let bannerTimeout = null;
   let commentaryTimeout = null;
+  let aiAutoplayActive = false;
+  let aiAutoplayBusy = false;
+
+  function setAIAutoplay(enabled) {
+    aiAutoplayActive = Boolean(enabled);
+    if (els.btnAiAutoplay) {
+      els.btnAiAutoplay.classList.toggle('is-active', aiAutoplayActive);
+      els.btnAiAutoplay.textContent = aiAutoplayActive
+        ? '⏹ Dừng AI Tự Chơi'
+        : '🤖 AI Tự Chơi Cả Màn (Auto-Play)';
+    }
+    if (aiAutoplayActive) maybeTriggerAutoplayTurn();
+  }
+
+  function maybeTriggerAutoplayTurn() {
+    if (!aiAutoplayActive || aiAutoplayBusy) return;
+    const snap = Game.getBattlefieldSnapshot();
+    if (snap.state === CFG.STATE.VICTORY || snap.state === CFG.STATE.DEFEAT || snap.state === CFG.STATE.MENU) {
+      setAIAutoplay(false);
+      return;
+    }
+    if (snap.state === CFG.STATE.AIMING && snap.loadedBird) {
+      aiAutoplayBusy = true;
+      setTimeout(async () => {
+        try {
+          if (aiAutoplayActive) await runAIAnalysis(true);
+        } finally {
+          aiAutoplayBusy = false;
+        }
+      }, 360);
+    }
+  }
 
   function showCommentary(text) {
     if (!els.aiCommentary || !text) return;
@@ -311,9 +344,16 @@ window.AB.UI = (function () {
       els.aiThoughts.textContent =
         (result.thoughts ? `${result.thoughts}\n\n` : '') +
         `💡 ${plan.reasoning_vi || ''}`;
-      els.aiPlanMetrics.textContent = `Mục tiêu: ${plan.target_label} · Góc ${Math.round(plan.angle_deg)}° · Lực ${Math.round(plan.power_pct)}%`;
+      const chosenBirdName =
+        plan.recommended_bird && CFG.BIRDS[plan.recommended_bird]
+          ? CFG.BIRDS[plan.recommended_bird].viName
+          : '';
+      els.aiPlanMetrics.textContent = `${chosenBirdName ? `${chosenBirdName} · ` : ''}${plan.target_label} · ${Math.round(plan.angle_deg)}° · ${Math.round(plan.power_pct)}%`;
       els.aiPlanMetrics.classList.remove('hidden');
-      Game.previewAIShot(plan.angle_deg, plan.power_pct);
+      if (plan.recommended_bird && plan.recommended_bird !== snap.loadedBird) {
+        Game.selectBirdType(plan.recommended_bird);
+      }
+      Game.previewAIShot(plan.angle_deg, plan.power_pct, plan.preview_dots || null);
 
       if (autoFire) {
         Game.executeAIShot(plan);
@@ -462,6 +502,12 @@ window.AB.UI = (function () {
       }
     }
 
+    if (data.state === CFG.STATE.AIMING && aiAutoplayActive) {
+      maybeTriggerAutoplayTurn();
+    } else if (data.state === CFG.STATE.VICTORY || data.state === CFG.STATE.DEFEAT || data.state === CFG.STATE.MENU) {
+      if (aiAutoplayActive) setAIAutoplay(false);
+    }
+
     if (data.currentBirdType && CFG.BIRDS[data.currentBirdType]) {
       const b = CFG.BIRDS[data.currentBirdType];
       els.birdSwatch.style.backgroundColor = b.color;
@@ -551,6 +597,7 @@ window.AB.UI = (function () {
     if (els.btnAiClose) els.btnAiClose.addEventListener('click', () => toggleAIDrawer(false));
     if (els.btnAiAnalyze) els.btnAiAnalyze.addEventListener('click', () => runAIAnalysis(false));
     if (els.btnAiFire) els.btnAiFire.addEventListener('click', () => runAIAnalysis(true));
+    if (els.btnAiAutoplay) els.btnAiAutoplay.addEventListener('click', () => setAIAutoplay(!aiAutoplayActive));
     if (els.btnAiGenerate) els.btnAiGenerate.addEventListener('click', () => runAIArchitect());
     for (let i = 0; i < els.aiPresetChips.length; i++) {
       const chip = els.aiPresetChips[i];
