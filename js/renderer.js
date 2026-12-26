@@ -204,7 +204,7 @@ window.AB.Renderer = (function () {
     }
 
     const halo = ctx.createRadialGradient(celX, celY, 16, celX, celY, 144);
-    halo.addColorStop(0, theme.celestialCore);
+    halo.addColorStop(0, theme.celestialType === 'moon' ? 'rgba(241, 245, 249, 0.34)' : theme.celestialCore);
     halo.addColorStop(0.32, theme.celestialHalo);
     halo.addColorStop(1, 'rgba(255, 243, 196, 0)');
     ctx.fillStyle = halo;
@@ -213,15 +213,20 @@ window.AB.Renderer = (function () {
     ctx.fill();
 
     if (theme.celestialType === 'moon') {
-      // Crisp crescent moon silhouette
+      // True geometric glowing crescent moon (no opaque dark cover circle!)
       ctx.save();
-      ctx.fillStyle = '#F8FAFC';
+      ctx.translate(celX, celY);
+      ctx.rotate(-0.32);
+      const r = 27;
+      const moonGrad = ctx.createLinearGradient(-r, -r, r, r);
+      moonGrad.addColorStop(0, '#FFFDF2');
+      moonGrad.addColorStop(0.65, '#F1F5F9');
+      moonGrad.addColorStop(1, '#CBD5E1');
+      ctx.fillStyle = moonGrad;
       ctx.beginPath();
-      ctx.arc(celX, celY, 26, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = theme.skyTop;
-      ctx.beginPath();
-      ctx.arc(celX + 10, celY - 6, 22, 0, Math.PI * 2);
+      ctx.arc(0, 0, r, 0.25 * Math.PI, 1.75 * Math.PI, false);
+      ctx.quadraticCurveTo(-r * 0.25, 0, Math.cos(0.25 * Math.PI) * r, Math.sin(0.25 * Math.PI) * r);
+      ctx.closePath();
       ctx.fill();
       ctx.restore();
     } else if (theme.celestialType === 'planet') {
@@ -297,29 +302,38 @@ window.AB.Renderer = (function () {
   }
 
   function drawMountainRange(ctx, viewW, viewH, baseY, offset, zoom, themeName) {
+    // Organic painted storybook alpine ridge (curved silhouettes + sunlit/shaded facets, zero stiff triangles!)
     const peaks = [
-      { x: 110, w: 280, h: 215 },
-      { x: 390, w: 340, h: 275 },
-      { x: 740, w: 300, h: 225 },
-      { x: 1080, w: 380, h: 295 },
-      { x: 1460, w: 320, h: 240 },
-      { x: 1790, w: 360, h: 270 },
+      { x: 110, w: 360, h: 195 },
+      { x: 430, w: 430, h: 255 },
+      { x: 800, w: 390, h: 205 },
+      { x: 1160, w: 460, h: 270 },
+      { x: 1550, w: 410, h: 225 },
+      { x: 1910, w: 440, h: 245 },
     ];
-    const bodyColor =
+    const litColor =
       themeName === 'space'
-        ? '#1E254D'
+        ? '#2B3569'
         : themeName === 'night'
-        ? '#26384C'
+        ? '#314961'
         : themeName === 'sunset'
-        ? '#8F6D78'
-        : '#88B4BA';
+        ? '#A67B84'
+        : '#9CC6CA';
+    const shadeColor =
+      themeName === 'space'
+        ? '#1C234B'
+        : themeName === 'night'
+        ? '#223549'
+        : themeName === 'sunset'
+        ? '#7D5C6B'
+        : '#7CA8B0';
     const snowColor =
       themeName === 'space'
-        ? 'rgba(165, 180, 252, 0.32)'
+        ? 'rgba(199, 210, 254, 0.28)'
         : themeName === 'night'
-        ? 'rgba(226, 232, 240, 0.35)'
+        ? 'rgba(226, 232, 240, 0.34)'
         : themeName === 'sunset'
-        ? 'rgba(255, 232, 198, 0.55)'
+        ? 'rgba(255, 236, 206, 0.52)'
         : 'rgba(255, 255, 255, 0.72)';
 
     ctx.save();
@@ -328,25 +342,36 @@ window.AB.Renderer = (function () {
       const cx = pk.x - offset;
       const hw = pk.w * 0.5 * zoom;
       const h = pk.h * zoom;
-      if (cx + hw < -40 || cx - hw > viewW + 40) continue;
+      if (cx + hw < -60 || cx - hw > viewW + 60) continue;
 
-      // Mountain body
-      ctx.fillStyle = bodyColor;
+      // Full organic curved peak silhouette (shaded right side base)
+      ctx.fillStyle = shadeColor;
       ctx.beginPath();
       ctx.moveTo(cx - hw, baseY);
-      ctx.lineTo(cx, baseY - h);
-      ctx.lineTo(cx + hw, baseY);
+      ctx.quadraticCurveTo(cx - hw * 0.42, baseY - h * 0.52, cx - hw * 0.06, baseY - h * 0.96);
+      ctx.quadraticCurveTo(cx, baseY - h * 1.02, cx + hw * 0.08, baseY - h * 0.94);
+      ctx.quadraticCurveTo(cx + hw * 0.45, baseY - h * 0.46, cx + hw, baseY);
       ctx.closePath();
       ctx.fill();
 
-      // Sunlit snow cap crest
+      // Sunlit left slope ridge
+      ctx.fillStyle = litColor;
+      ctx.beginPath();
+      ctx.moveTo(cx - hw, baseY);
+      ctx.quadraticCurveTo(cx - hw * 0.42, baseY - h * 0.52, cx - hw * 0.06, baseY - h * 0.96);
+      ctx.quadraticCurveTo(cx + hw * 0.02, baseY - h * 1.0, cx + hw * 0.03, baseY - h * 0.95);
+      ctx.quadraticCurveTo(cx - hw * 0.08, baseY - h * 0.46, cx + hw * 0.06, baseY);
+      ctx.closePath();
+      ctx.fill();
+
+      // Soft curved snowcap draping smoothly over crest
       ctx.fillStyle = snowColor;
       ctx.beginPath();
-      ctx.moveTo(cx, baseY - h);
-      ctx.lineTo(cx - hw * 0.3, baseY - h * 0.7);
-      ctx.lineTo(cx - hw * 0.1, baseY - h * 0.75);
-      ctx.lineTo(cx + hw * 0.08, baseY - h * 0.67);
-      ctx.lineTo(cx + hw * 0.32, baseY - h * 0.7);
+      ctx.moveTo(cx - hw * 0.06, baseY - h * 0.96);
+      ctx.quadraticCurveTo(cx, baseY - h * 1.02, cx + hw * 0.08, baseY - h * 0.94);
+      ctx.quadraticCurveTo(cx + hw * 0.2, baseY - h * 0.78, cx + hw * 0.28, baseY - h * 0.68);
+      ctx.quadraticCurveTo(cx + hw * 0.14, baseY - h * 0.62, cx + hw * 0.04, baseY - h * 0.7);
+      ctx.quadraticCurveTo(cx - hw * 0.08, baseY - h * 0.6, cx - hw * 0.26, baseY - h * 0.68);
       ctx.closePath();
       ctx.fill();
     }
@@ -1181,44 +1206,60 @@ window.AB.Renderer = (function () {
   }
 
   function drawWoodBlock(ctx, w, h, cfg, hpRatio) {
-    roundedRectPath(ctx, -w / 2, -h / 2, w, h, 3);
+    roundedRectPath(ctx, -w / 2, -h / 2, w, h, 4);
     ctx.fillStyle = cfg.fill;
     ctx.fill();
 
-    // Subtle top/left highlight bevel & bottom/right shadow
+    // Crisp cartoon top/left highlight bevel & rich lower shadow
     ctx.fillStyle = cfg.fillLight;
-    ctx.fillRect(-w / 2 + 2, -h / 2 + 2, w - 4, Math.min(4, h * 0.25));
+    ctx.fillRect(-w / 2 + 2.5, -h / 2 + 2.5, w - 5, Math.min(5, h * 0.26));
     ctx.fillStyle = cfg.fillDark;
-    ctx.fillRect(-w / 2 + 2, h / 2 - Math.min(4, h * 0.25) - 1, w - 4, Math.min(4, h * 0.25));
+    ctx.fillRect(-w / 2 + 2.5, h / 2 - Math.min(5, h * 0.26) - 1.5, w - 5, Math.min(5, h * 0.26));
 
-    // Wood grain lines along the longer axis
-    ctx.strokeStyle = 'rgba(107, 66, 27, 0.35)';
-    ctx.lineWidth = 1.2;
+    // Hand-drawn wood grain lines + knot detail along longer axis
+    ctx.strokeStyle = 'rgba(92, 50, 16, 0.42)';
+    ctx.lineWidth = 1.3;
     ctx.beginPath();
     if (w >= h) {
       const lines = Math.max(1, Math.floor(h / 9));
       for (let i = 1; i <= lines; i++) {
         const y = -h / 2 + (h * i) / (lines + 1);
-        ctx.moveTo(-w / 2 + 5, y);
-        ctx.lineTo(w / 2 - 5, y);
+        ctx.moveTo(-w / 2 + 6, y);
+        ctx.lineTo(w / 2 - 6, y);
       }
     } else {
       const lines = Math.max(1, Math.floor(w / 9));
       for (let i = 1; i <= lines; i++) {
         const x = -w / 2 + (w * i) / (lines + 1);
-        ctx.moveTo(x, -h / 2 + 5);
-        ctx.lineTo(x, h / 2 - 5);
+        ctx.moveTo(x, -h / 2 + 6);
+        ctx.lineTo(x, h / 2 - 6);
       }
     }
     ctx.stroke();
 
-    // Outer stroke
-    roundedRectPath(ctx, -w / 2, -h / 2, w, h, 3);
-    ctx.strokeStyle = cfg.stroke;
-    ctx.lineWidth = 2;
+    // Little dark wood-plank nail heads near ends (handcrafted timber feel!)
+    if (w >= 40 || h >= 40) {
+      ctx.fillStyle = '#4A270E';
+      const nx = Math.max(0, w / 2 - 7);
+      const ny = Math.max(0, h / 2 - 7);
+      ctx.beginPath();
+      if (w >= h) {
+        ctx.arc(-nx, 0, 1.8, 0, Math.PI * 2);
+        ctx.arc(nx, 0, 1.8, 0, Math.PI * 2);
+      } else {
+        ctx.arc(0, -ny, 1.8, 0, Math.PI * 2);
+        ctx.arc(0, ny, 1.8, 0, Math.PI * 2);
+      }
+      ctx.fill();
+    }
+
+    // Thick cartoon ink outer stroke
+    roundedRectPath(ctx, -w / 2, -h / 2, w, h, 4);
+    ctx.strokeStyle = '#3F210A';
+    ctx.lineWidth = 2.4;
     ctx.stroke();
 
-    drawCracks(ctx, w, h, hpRatio, '#4D2D10');
+    drawCracks(ctx, w, h, hpRatio, '#3B1D08');
   }
 
   function drawIceBlock(ctx, w, h, cfg, hpRatio) {
@@ -1286,6 +1327,23 @@ window.AB.Renderer = (function () {
   function drawTNTBlock(ctx, w, h, ent, timeSec) {
     const isPrimed = ent.tntFuseMs > 0;
     const blinkOn = isPrimed && Math.sin(timeSec * 36) > 0;
+
+    // Extent-agreement blast radius warning ring when TNT fuse is primed!
+    if (isPrimed) {
+      const blastR = (CFG.MATERIALS.tnt && CFG.MATERIALS.tnt.explosionRadius) || 215;
+      const pulse = 0.5 + 0.5 * Math.sin(timeSec * 28);
+      ctx.save();
+      ctx.strokeStyle = `rgba(220, 38, 38, ${(0.28 + pulse * 0.34).toFixed(2)})`;
+      ctx.fillStyle = `rgba(239, 68, 68, ${(0.04 + pulse * 0.04).toFixed(2)})`;
+      ctx.lineWidth = 2.4;
+      ctx.setLineDash([10, 7]);
+      ctx.beginPath();
+      ctx.arc(0, 0, blastR, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.restore();
+    }
 
     // Timber crate frame
     roundedRectPath(ctx, -w / 2, -h / 2, w, h, 4);
@@ -1606,6 +1664,22 @@ window.AB.Renderer = (function () {
     }
 
     ctx.restore();
+
+    // Compact world-space micro HP bar ONLY for injured armored/boss pigs (zero clutter when healthy!)
+    if ((ent.tier === 'medium' || ent.tier === 'king') && hpRatio > 0 && hpRatio < 0.99) {
+      const barW = ent.tier === 'king' ? 54 : 38;
+      const barH = 5;
+      const barX = body.position.x - barW / 2;
+      const barY = body.position.y - r - (ent.tier === 'king' ? 30 : 18);
+      ctx.save();
+      ctx.fillStyle = 'rgba(17, 24, 39, 0.72)';
+      roundedRectPath(ctx, barX - 1, barY - 1, barW + 2, barH + 2, 3);
+      ctx.fill();
+      ctx.fillStyle = hpRatio < 0.4 ? '#EF4444' : hpRatio < 0.7 ? '#F59E0B' : '#22C55E';
+      roundedRectPath(ctx, barX, barY, Math.max(2, barW * hpRatio), barH, 2);
+      ctx.fill();
+      ctx.restore();
+    }
   }
 
   function drawBird(ctx, x, y, angle, type, opts = {}) {
@@ -1735,7 +1809,16 @@ window.AB.Renderer = (function () {
       ctx.arc(0, 0, r, 0, Math.PI * 2);
       ctx.fillStyle = bodyColor;
       ctx.fill();
-      ctx.strokeStyle = type === 'black' ? '#121317' : 'rgba(24, 24, 27, 0.55)';
+      // Subtle top-left rim sheen for crisp figure-ground readability across all 4 skies
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.34)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(0, 0, r - 2.2, Math.PI * 1.08, Math.PI * 1.62);
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(0, 0, r, 0, Math.PI * 2);
+      ctx.strokeStyle = type === 'black' ? '#121317' : 'rgba(24, 24, 27, 0.58)';
       ctx.lineWidth = 2.2;
       ctx.stroke();
 
@@ -1871,21 +1954,29 @@ window.AB.Renderer = (function () {
     ctx.restore();
   }
 
-  function drawWaitingQueue(ctx, queue, timeSec) {
+  function drawWaitingQueue(ctx, queue, timeSec, birdCheerTimer = 0) {
+    const cheering = birdCheerTimer > 0;
     for (let i = 0; i < queue.length; i++) {
       const birdType = queue[i];
       const r = CFG.BIRDS[birdType].radius;
       const baseX = SLING.X - 68 - i * 46;
-      // Gentle playful occasional hop
-      const hopPhase = (timeSec * 2.2 + i * 1.45) % 4.2;
       let hopY = 0;
       let squash = 0;
-      if (hopPhase < 0.42) {
-        const u = hopPhase / 0.42;
-        hopY = -Math.sin(u * Math.PI) * 16;
-        squash = Math.sin(u * Math.PI) * -0.08;
-      } else if (hopPhase < 0.55) {
-        squash = 0.08;
+      if (cheering) {
+        // Excited synchronized victory hops when a pig pops!
+        const chU = Math.abs(Math.sin(timeSec * 14 + i * 0.7));
+        hopY = -chU * 20;
+        squash = chU > 0.65 ? -0.1 : 0.08;
+      } else {
+        // Gentle playful occasional idle hop
+        const hopPhase = (timeSec * 2.2 + i * 1.45) % 4.2;
+        if (hopPhase < 0.42) {
+          const u = hopPhase / 0.42;
+          hopY = -Math.sin(u * Math.PI) * 16;
+          squash = Math.sin(u * Math.PI) * -0.08;
+        } else if (hopPhase < 0.55) {
+          squash = 0.08;
+        }
       }
       drawBird(ctx, baseX, WORLD.GROUND_Y - r - 1 + hopY, 0, birdType, {
         timeSec,
@@ -1933,11 +2024,14 @@ window.AB.Renderer = (function () {
   }
 
   function drawBanner(ctx, bn, timeSec) {
+    if (bn.alpha !== undefined && bn.alpha <= 0.01) return;
     ctx.save();
+    if (bn.alpha !== undefined && bn.alpha < 1) ctx.globalAlpha = bn.alpha;
     ctx.translate(bn.x, bn.y);
+    if (bn.angle) ctx.rotate(bn.angle);
     // Wooden flagpole
-    ctx.strokeStyle = '#523018';
-    ctx.lineWidth = 4;
+    ctx.strokeStyle = '#4A260E';
+    ctx.lineWidth = 4.5;
     ctx.lineCap = 'round';
     ctx.beginPath();
     ctx.moveTo(0, 2);
@@ -1946,16 +2040,19 @@ window.AB.Renderer = (function () {
 
     // Gold finial ball
     ctx.fillStyle = '#FACC15';
+    ctx.strokeStyle = '#713F12';
+    ctx.lineWidth = 1.6;
     ctx.beginPath();
-    ctx.arc(0, -66, 4.5, 0, Math.PI * 2);
+    ctx.arc(0, -66, 5, 0, Math.PI * 2);
     ctx.fill();
+    ctx.stroke();
 
     // Sinusoidal waving royal pennant flag
     const w1 = Math.sin(timeSec * 5.2 + bn.x) * 5;
     const w2 = Math.sin(timeSec * 5.2 + bn.x - 1.3) * 8;
     ctx.fillStyle = bn.color;
-    ctx.strokeStyle = 'rgba(24, 24, 27, 0.45)';
-    ctx.lineWidth = 1.4;
+    ctx.strokeStyle = '#2B1609';
+    ctx.lineWidth = 2;
     ctx.beginPath();
     ctx.moveTo(2, -62);
     ctx.quadraticCurveTo(22, -62 + w1, 46, -53 + w2);
@@ -2302,9 +2399,14 @@ window.AB.Renderer = (function () {
         cam,
         shakeX,
         shakeY,
+        shakeRot,
         timeSec,
         theme,
+        gameState,
+        reducedMotion,
+        lowQuality,
         pigTauntTimer,
+        birdCheerTimer,
         editorState,
         blocks,
         pigs,
@@ -2346,9 +2448,10 @@ window.AB.Renderer = (function () {
         ctx.fillRect(0, 0, viewW, viewH);
       }
 
-      // World-space transform
+      // World-space transform (additive temporary camera kick + rotation, zero drift!)
       ctx.save();
       ctx.translate(viewW / 2 + shakeX, viewH / 2 + shakeY);
+      if (shakeRot && !reducedMotion) ctx.rotate(shakeRot);
       ctx.scale(cam.zoom, cam.zoom);
       ctx.translate(-cam.x, -cam.y);
 
@@ -2356,7 +2459,7 @@ window.AB.Renderer = (function () {
       drawGround(ctx, theme);
       if (!editorState) drawContactShadows(ctx, blocks, pigs);
       window.AB.Particles.renderGroundDebris(ctx);
-      drawAmbientMotes(ctx, timeSec, theme);
+      if (!lowQuality) drawAmbientMotes(ctx, timeSec, theme);
 
       // Decorative fluttering fortress banners
       if (!editorState && banners) {
@@ -2405,8 +2508,8 @@ window.AB.Renderer = (function () {
         }
       }
 
-      // Waiting birds behind slingshot
-      drawWaitingQueue(ctx, birdQueue, timeSec);
+      // Waiting birds behind slingshot (cheer excitedly when a pig pops!)
+      drawWaitingQueue(ctx, birdQueue, timeSec, birdCheerTimer || 0);
 
       // Compute subtle full-draw hand tension jitter
       const jitterX = sling.jitterX || 0;
@@ -2479,9 +2582,10 @@ window.AB.Renderer = (function () {
         }
       }
 
-      // Pigs
+      // Pigs (celebrate smugly on Defeat!)
+      const effectiveTaunt = gameState === CFG.STATE.DEFEAT ? 1 : (pigTauntTimer || 0);
       for (let i = 0; i < pigs.length; i++) {
-        if (!pigs[i].dead) drawPig(ctx, pigs[i], timeSec, dangerPos, pigTauntTimer || 0);
+        if (!pigs[i].dead) drawPig(ctx, pigs[i], timeSec, dangerPos, effectiveTaunt);
       }
 
       // Dropped explosive eggs & Golden Duck Rain!
@@ -2492,6 +2596,11 @@ window.AB.Renderer = (function () {
         for (let i = 0; i < ducks.length; i++) {
           if (!ducks[i].dead) drawGoldenDuck(ctx, ducks[i]);
         }
+      }
+
+      // Render-only high-speed bird afterimages right behind active birds
+      if (window.AB.Particles.renderAfterimages) {
+        window.AB.Particles.renderAfterimages(ctx);
       }
 
       // Flying birds
@@ -2522,14 +2631,28 @@ window.AB.Renderer = (function () {
       // High-altitude offscreen bird tracking arrow (never lose high-arc shots!)
       if (!editorState) drawOffscreenBirdPointer(ctx, viewW, viewH, cam, activeBirds);
 
-      // Mighty Eagle blinding seismic impact flash
-      if (eagle && eagle.flashAlpha > 0.01) {
+      // Subtle peripheral edge framing foliage (keeps playfield center crystal-clear!)
+      if (!lowQuality && theme !== 'space') {
+        ctx.save();
+        const edgeCol = theme === 'night' ? 'rgba(15, 32, 26, 0.32)' : 'rgba(38, 72, 28, 0.24)';
+        ctx.fillStyle = edgeCol;
+        ctx.beginPath();
+        ctx.arc(-8, viewH + 8, 52, Math.PI * 1.5, Math.PI * 2);
+        ctx.arc(36, viewH + 14, 34, Math.PI, Math.PI * 2);
+        ctx.arc(viewW + 8, viewH + 8, 52, Math.PI, Math.PI * 1.5);
+        ctx.arc(viewW - 36, viewH + 14, 34, Math.PI, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // Mighty Eagle blinding seismic impact flash (suppressed under Reduced Motion)
+      if (!reducedMotion && eagle && eagle.flashAlpha > 0.01) {
         ctx.fillStyle = `rgba(255, 251, 235, ${eagle.flashAlpha.toFixed(2)})`;
         ctx.fillRect(0, 0, viewW, viewH);
       }
 
-      // Blizzard Frost spell brief crystal shimmer overlay
-      if (frostFlashAlpha > 0.01) {
+      // Blizzard Frost spell brief crystal shimmer overlay (suppressed under Reduced Motion)
+      if (!reducedMotion && frostFlashAlpha > 0.01) {
         ctx.fillStyle = `rgba(186, 230, 253, ${(0.34 * frostFlashAlpha).toFixed(2)})`;
         ctx.fillRect(0, 0, viewW, viewH);
       }

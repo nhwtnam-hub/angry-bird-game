@@ -12,12 +12,41 @@ window.AB.Game = (function () {
   const Particles = window.AB.Particles;
   const Renderer = window.AB.Renderer;
   const STORAGE_KEY = 'ab_progress_v1';
+  const SETTINGS_KEY = 'ab_settings_v2';
 
   let canvas = null;
   let ctx = null;
   let viewW = 1280;
   let viewH = 720;
   let dpr = 1;
+  let debugPaused = false;
+
+  // User accessibility & quality preferences (respects OS prefers-reduced-motion by default)
+  function loadSettings() {
+    const osReduced =
+      typeof window !== 'undefined' &&
+      window.matchMedia &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    try {
+      const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) || 'null');
+      if (saved) {
+        return {
+          reducedMotion: typeof saved.reducedMotion === 'boolean' ? saved.reducedMotion : Boolean(osReduced),
+          lowQuality: Boolean(saved.lowQuality),
+        };
+      }
+    } catch (_) {}
+    return { reducedMotion: Boolean(osReduced), lowQuality: false };
+  }
+
+  function saveSettings() {
+    try {
+      localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+    } catch (_) {}
+  }
+
+  const settings = loadSettings();
+  if (Particles && Particles.setLowQuality) Particles.setLowQuality(settings.lowQuality);
 
   // Matter.js engine
   let engine = null;
@@ -138,18 +167,49 @@ window.AB.Game = (function () {
     introElapsedMs: 0,
   };
 
-  // Juice state
+  // Juice state (tiered directional camera kick, hitstop input buffering, cheer & run telemetry)
   let hitstopMs = 0;
+  let bufferedAbility = false;
   let slowMoMs = 0;
   let slowMoAlpha = 0;
   let slowMoUsedThisShot = false;
   let pigTauntTimer = 0;
+  let birdCheerTimer = 0;
+  let defeatNoteTimer = 0;
+  let afterimageAccMs = 0;
   let pigsAtShotStart = 0;
+  let usedMightyEagleThisRun = false;
   let currentTheme = 'morning';
-  let shakeAmp = 0;
   let timeSec = 0;
   let accumulator = 0;
   let lastRafTime = 0;
+
+  // Additive camera kick overlay (NEVER mutates base cam.x/cam.y -> guarantees zero drift!)
+  const camKick = {
+    active: false,
+    amp: 0,
+    rotAmp: 0,
+    durMs: 0,
+    elapsedMs: 0,
+    dirX: 1,
+    dirY: 0,
+    freq: 30,
+    priority: 0,
+    offsetX: 0,
+    offsetY: 0,
+    offsetRot: 0,
+  };
+
+  // Per-run gameplay telemetry (for Victory summary, missions & balance probing)
+  let runStats = {
+    shotsFired: 0,
+    blocksDestroyed: 0,
+    pigsPopped: 0,
+    maxCombo: 0,
+    crits: 0,
+    tntExploded: 0,
+    usedMightyEagle: false,
+  };
 
   // UI hooks callback
   let uiCallbacks = {};
@@ -162,11 +222,15 @@ window.AB.Game = (function () {
         const parsed = JSON.parse(raw);
         parsed.bestScores = parsed.bestScores || {};
         parsed.stars = parsed.stars || {};
+        parsed.eagleMedals = parsed.eagleMedals || {};
         parsed.challenges = parsed.challenges || {};
         parsed.goldenEggs = parsed.goldenEggs || {};
         parsed.unlocked = parsed.unlocked || 1;
         if (typeof parsed.coins !== 'number') parsed.coins = 100;
         parsed.upgrades = parsed.upgrades || { sling: 0, power: 0, blast: 0, charge: 0 };
+        parsed.missions = parsed.missions || { progress: {}, claimed: {} };
+        parsed.missions.progress = parsed.missions.progress || {};
+        parsed.missions.claimed = parsed.missions.claimed || {};
         parsed.bestEndlessWave = parsed.bestEndlessWave || 0;
         parsed.bestEndlessScore = parsed.bestEndlessScore || 0;
         return parsed;
@@ -175,11 +239,13 @@ window.AB.Game = (function () {
     return {
       bestScores: {},
       stars: {},
+      eagleMedals: {},
       challenges: {},
       goldenEggs: {},
       unlocked: 1,
       coins: 100,
       upgrades: { sling: 0, power: 0, blast: 0, charge: 0 },
+      missions: { progress: {}, claimed: {} },
       bestEndlessWave: 0,
       bestEndlessScore: 0,
     };
@@ -244,12 +310,129 @@ window.AB.Game = (function () {
     clampCameraTargets();
   }
 
-  function addShake(amount) {
-    shakeAmp = Math.min(CFG.JUICE.SHAKE_MAX, Math.max(shakeAmp, amount));
+  // Tiered directional camera kick with priority arbitration, stacking cap & Reduced Motion gate
+  function addCameraKick(tierName = 'light', dx = 0, dy = 0) {
+    if (settings.reducedMotion) return;
+    const tiers = CFG.SHAKE_TIERS || {};
+    const profile = tiers[tierName] || tiers.light || { amp: 4.5, durMs: 140, rot: 0.004, freq: 38, priority: 1 };
+    const remRatio = camKick.active && camKick.durMs > 0 ? Math.max(0, 1 - camKick.elapsedMs / camKick.durMs) : 0;
+    const curEffective = camKick.amp * remRatio;
+
+    if (camKick.active && profile.priority < camKick.priority && curEffective > profile.amp * 0.65) {
+      // Lower-priority impulse adds a strictly capped subtle boost without stealing priority
+      camKick.amp = Math.min(CFG.JUICE.SHAKE_MAX, curEffective + profile.amp * 0.25);
+      return;
+    }
+
+    const len = Math.hypot(dx, dy);
+    const nx = len > 0.01 ? dx / len : (Math.random() < 0.5 ? 1 : -1);
+    const ny = len > 0.01 ? dy / len : (Math.random() - 0.5) * 0.6;
+
+    camKick.active = true;
+    camKick.amp = Math.min(CFG.JUICE.SHAKE_MAX, Math.max(profile.amp, curEffective + profile.amp * 0.35));
+    camKick.rotAmp = Math.min(CFG.JUICE.SHAKE_ROT_MAX || 0.022, profile.rot);
+    camKick.durMs = profile.durMs;
+    camKick.elapsedMs = 0;
+    camKick.dirX = nx;
+    camKick.dirY = ny;
+    camKick.freq = profile.freq;
+    camKick.priority = profile.priority;
+  }
+
+  function addShake(amount, dx = 0, dy = 0) {
+    if (amount >= 20) addCameraKick('seismic', dx, dy);
+    else if (amount >= 14) addCameraKick('explosion', dx, dy);
+    else if (amount >= 7) addCameraKick('heavy', dx, dy);
+    else addCameraKick('light', dx, dy);
+  }
+
+  function stepCameraKick(dtMs) {
+    if (settings.reducedMotion || !camKick.active) {
+      camKick.active = false;
+      camKick.offsetX = 0;
+      camKick.offsetY = 0;
+      camKick.offsetRot = 0;
+      return;
+    }
+    camKick.elapsedMs += dtMs;
+    if (camKick.elapsedMs >= camKick.durMs) {
+      camKick.active = false;
+      camKick.amp = 0;
+      camKick.priority = 0;
+      camKick.offsetX = 0;
+      camKick.offsetY = 0;
+      camKick.offsetRot = 0;
+      return;
+    }
+    const t = camKick.elapsedMs / camKick.durMs;
+    const decay = Math.pow(1 - t, 1.85);
+    const osc = Math.cos(t * camKick.freq);
+    const perp = Math.sin(t * camKick.freq * 1.37) * 0.42;
+    const mag = camKick.amp * decay;
+    camKick.offsetX = (camKick.dirX * osc - camKick.dirY * perp) * mag;
+    camKick.offsetY = (camKick.dirY * osc + camKick.dirX * perp) * mag;
+    camKick.offsetRot = Math.sin(t * camKick.freq * 0.85) * camKick.rotAmp * decay;
   }
 
   function addHitstop(ms) {
-    hitstopMs = Math.max(hitstopMs, ms);
+    hitstopMs = Math.max(hitstopMs, settings.reducedMotion ? Math.min(24, ms * 0.5) : ms);
+  }
+
+  function recordMissionProgress(metric, amount, isPeak = false) {
+    const missions = CFG.MISSIONS || [];
+    if (!progress.missions) progress.missions = { progress: {}, claimed: {} };
+    let newlyReady = false;
+    for (let i = 0; i < missions.length; i++) {
+      const m = missions[i];
+      if (m.metric !== metric || progress.missions.claimed[m.id]) continue;
+      const prev = progress.missions.progress[m.id] || 0;
+      const next = isPeak ? Math.max(prev, amount) : prev + amount;
+      progress.missions.progress[m.id] = Math.min(m.target, next);
+      if (prev < m.target && next >= m.target) newlyReady = true;
+    }
+    if (newlyReady) {
+      saveProgress(progress);
+      emitEventBanner('Hoàn thành Nhiệm Vụ! Mở Cài Đặt / Menu để nhận Xu', 'gold');
+    }
+  }
+
+  function getUnclaimedMissionCount() {
+    const missions = CFG.MISSIONS || [];
+    const mp = (progress.missions && progress.missions.progress) || {};
+    const mc = (progress.missions && progress.missions.claimed) || {};
+    let count = 0;
+    for (let i = 0; i < missions.length; i++) {
+      const m = missions[i];
+      if (!mc[m.id] && (mp[m.id] || 0) >= m.target) count++;
+    }
+    return count;
+  }
+
+  function claimMission(id) {
+    const missions = CFG.MISSIONS || [];
+    const m = missions.find((x) => x.id === id);
+    if (!m || !progress.missions) return false;
+    if (progress.missions.claimed[id]) return false;
+    if ((progress.missions.progress[id] || 0) < m.target) return false;
+    progress.missions.claimed[id] = true;
+    progress.coins = (progress.coins || 0) + m.reward;
+    saveProgress(progress);
+    Audio.unlock();
+    Audio.playMissionClaim();
+    emitEventBanner(`Nhận +${m.reward} Xu từ nhiệm vụ "${m.label}"`, 'gold');
+    notifyHUD();
+    return true;
+  }
+
+  function resetMissionsIfAllClaimed() {
+    const missions = CFG.MISSIONS || [];
+    if (!progress.missions) return false;
+    const allDone = missions.every((m) => Boolean(progress.missions.claimed[m.id]));
+    if (!allDone) return false;
+    progress.missions = { progress: {}, claimed: {} };
+    saveProgress(progress);
+    notifyHUD();
+    return true;
   }
 
   function emitEventBanner(text, tone = 'gold') {
@@ -284,20 +467,24 @@ window.AB.Game = (function () {
       const fy = worldY !== undefined ? worldY - 36 : SLING.Y - 40;
       Particles.spawnGoldenBurst(fx, fy, 18);
       Particles.spawnFloatingText(fx, fy, '+1 CHIM THƯỞNG!', '#FACC15', 1.25);
-      emitEventBanner('🎁 ĐẦY THANH HỦY DIỆT · +1 CHIM THƯỞNG!', 'gold');
+      emitEventBanner('ĐẦY THANH HỦY DIỆT · +1 CHIM THƯỞNG!', 'gold');
     }
   }
 
   function registerComboBreak(worldX, worldY) {
     comboCount++;
     comboTimerMs = CFG.SCORE.COMBO_WINDOW_MS;
+    if (comboCount > runStats.maxCombo) {
+      runStats.maxCombo = comboCount;
+      recordMissionProgress('maxCombo', comboCount, true);
+    }
     if (comboCount >= 3) {
       Audio.playCombo(comboCount);
-      if (comboCount % 2 === 1 && worldX !== undefined) {
-        Particles.spawnFloatingText(worldX, worldY - 34, `COMBO ×${comboCount}!`, '#FB923C', 1.05);
+      if (comboCount % 3 === 0 && worldX !== undefined) {
+        Particles.spawnFloatingText(worldX, worldY - 38, `COMBO ×${comboCount}!`, '#FB923C', 1.02);
       }
       if (comboCount === 5 || comboCount === 10 || comboCount === 15) {
-        emitEventBanner(`⚡ SIÊU COMBO ×${comboCount}!`, 'fire');
+        emitEventBanner(`SIÊU COMBO ×${comboCount}!`, 'fire');
         emitGameEvent('combo', { combo: comboCount });
       }
     }
@@ -311,7 +498,7 @@ window.AB.Game = (function () {
     score += finalPts;
     if (countDestruction) addDestructionCharge(finalPts, worldX, worldY);
     if (worldX !== undefined && worldY !== undefined) {
-      Particles.spawnFloatingText(worldX, worldY, `+${finalPts.toLocaleString('en-US')}`, color, scale);
+      Particles.spawnFloatingText(worldX, worldY, `+${finalPts.toLocaleString('en-US')}`, color, scale, finalPts);
     }
     notifyHUD();
   }
@@ -349,6 +536,8 @@ window.AB.Game = (function () {
         powerupCharges: { ...powerupCharges },
         laserSightActive,
         bossPig: kingPig ? { hp: Math.max(0, kingPig.hp), maxHp: kingPig.maxHp, raging: Boolean(kingPig.raging), name: 'Vua Heo' } : null,
+        settings: { ...settings },
+        unclaimedMissions: getUnclaimedMissionCount(),
       });
     }
   }
@@ -485,13 +674,32 @@ window.AB.Game = (function () {
     postImpactMs = 0;
     settleFrames = 0;
     hitstopMs = 0;
+    bufferedAbility = false;
     slowMoMs = 0;
     slowMoAlpha = 0;
     slowMoUsedThisShot = false;
     pigTauntTimer = 0;
+    birdCheerTimer = 0;
+    defeatNoteTimer = 0;
+    afterimageAccMs = 0;
+    usedMightyEagleThisRun = false;
+    runStats = {
+      shotsFired: 0,
+      blocksDestroyed: 0,
+      pigsPopped: 0,
+      maxCombo: 0,
+      crits: 0,
+      tntExploded: 0,
+      usedMightyEagle: false,
+    };
     currentTheme = lvl.theme || 'morning';
     Audio.setMusicTheme(currentTheme);
-    shakeAmp = 0;
+    Audio.setIntensity(0);
+    camKick.active = false;
+    camKick.amp = 0;
+    camKick.offsetX = 0;
+    camKick.offsetY = 0;
+    camKick.offsetRot = 0;
 
     aimDots = [];
     aiAimDots = [];
@@ -647,10 +855,33 @@ window.AB.Game = (function () {
       }
     }
 
-    // Decorative fluttering banners on fortress towers
+    // Decorative fluttering banners attached to supporting fortress blocks (fall & tumble if tower collapses!)
     if (lvl.banners) {
       for (let i = 0; i < lvl.banners.length; i++) {
-        banners.push({ ...lvl.banners[i] });
+        const bDef = lvl.banners[i];
+        let hostBlock = null;
+        let bestDist = 110;
+        for (let j = 0; j < blocks.length; j++) {
+          const bl = blocks[j];
+          const topY = bl.body.position.y - (bl.shape === 'circle' ? bl.radius : bl.h * 0.5);
+          const d = Math.hypot(bl.body.position.x - bDef.x, topY - bDef.y);
+          if (d < bestDist) {
+            bestDist = d;
+            hostBlock = bl;
+          }
+        }
+        banners.push({
+          ...bDef,
+          hostBlock,
+          offsetX: hostBlock ? bDef.x - hostBlock.body.position.x : 0,
+          offsetY: hostBlock ? bDef.y - hostBlock.body.position.y : 0,
+          angle: 0,
+          detached: false,
+          vx: 0,
+          vy: 0,
+          vAngle: 0,
+          alpha: 1,
+        });
       }
     }
 
@@ -888,6 +1119,7 @@ window.AB.Game = (function () {
     postImpactMs = 0;
     settleFrames = 0;
     birdsFiredCount++;
+    runStats.shotsFired++;
     pigsAtShotStart = pigs.filter((p) => !p.dead).length;
     cam.overviewMode = false;
     cam.manualPan = false;
@@ -896,6 +1128,7 @@ window.AB.Game = (function () {
     Audio.stopStretchLoop();
     Audio.playLaunch(type);
     Audio.startFlightLoop(type);
+    addCameraKick('light', -dx, -dy);
     Particles.spawnFeathers(SLING.X, SLING.Y, cfg.color, 5);
     notifyHUD();
   }
@@ -1309,12 +1542,14 @@ window.AB.Game = (function () {
 
       if (target.kind === 'pig' && !hitter.critAwarded && relSpeed > 6.5) {
         hitter.critAwarded = true;
+        runStats.crits++;
+        recordMissionProgress('tntAndCrits', 1);
         if (hitter.bouncedOffSpring) {
           trickShotsCount++;
           Audio.playCriticalHit();
           Particles.spawnComicBurst(target.body.position.x, target.body.position.y - 26, 'BẬT LÒ XO!', '#FBBF24', 1.05);
           addScore(CFG.SCORE.TRICK_BOUNCE_BONUS, target.body.position.x, target.body.position.y - 46, '#FDE047', 1.1, true);
-          emitEventBanner('🎯 BẬT LÒ XO TRÚNG ĐÍCH · +1,500!', 'gold');
+          emitEventBanner('BẬT LÒ XO TRÚNG ĐÍCH · +1,500!', 'gold');
           speciesMult *= 1.35;
         } else if (!hitter.hasImpacted) {
           trickShotsCount++;
@@ -1352,11 +1587,12 @@ window.AB.Game = (function () {
       if (ent.kind === 'pig' && ent.tier === 'king' && !ent.raging && ent.hp <= ent.maxHp * 0.5) {
         ent.raging = true;
         Audio.playBossRage();
+        Audio.setIntensity(2);
         Particles.spawnRing(pos.x, pos.y, 20, 145, '#EF4444', 0.45);
         Particles.spawnComicBurst(pos.x, pos.y - 36, 'NỔI GIẬN!', '#FCA5A5', 1.0);
-        emitEventBanner('👑 VUA HEO NỔI GIẬN! HẠ GỤC NGAY!', 'fire');
+        emitEventBanner('VUA HEO NỔI GIẬN! HẠ GỤC NGAY!', 'fire');
         emitGameEvent('boss_rage');
-        addShake(9);
+        addCameraKick('heavy', 0, -1);
         notifyHUD();
       }
 
@@ -1454,28 +1690,35 @@ window.AB.Game = (function () {
 
       if (ent.kind === 'pig') {
         const cfg = CFG.PIGS[ent.tier];
+        runStats.pigsPopped++;
+        birdCheerTimer = 1.15;
+        recordMissionProgress('pigsPopped', 1);
         Audio.playPigPop();
         Particles.spawnPigPop(pos.x, pos.y, cfg.radius);
         registerComboBreak(pos.x, pos.y);
         addScore(cfg.score, pos.x, pos.y - 12, '#A7F36E', 1.12, true);
-        addShake(7.5);
+        addCameraKick('heavy', ent.body.velocity.x || 1, ent.body.velocity.y || -0.3);
         addHitstop(CFG.JUICE.HITSTOP_HEAVY_MS);
       } else if (ent.kind === 'block') {
         const matCfg = CFG.MATERIALS[ent.material];
+        runStats.blocksDestroyed++;
+        recordMissionProgress('blocksBroken', 1);
         if (ent.material === 'golden_egg') {
           Audio.playGoldenEgg();
           Particles.spawnGoldenBurst(pos.x, pos.y, 28);
           registerComboBreak(pos.x, pos.y);
           addScore(matCfg.score, pos.x, pos.y - 16, '#FACC15', 1.3, true);
           Particles.spawnFloatingText(pos.x, pos.y - 44, 'TRỨNG VÀNG!', '#FEF08A', 1.05);
-          emitEventBanner('🥚 TÌM THẤY TRỨNG VÀNG · +15,000!', 'gold');
+          emitEventBanner('TÌM THẤY TRỨNG VÀNG · +15,000!', 'gold');
           if (activeLevelDef && !activeLevelDef.isCustom) {
             progress.goldenEggs[activeLevelDef.id] = true;
             saveProgress(progress);
           }
-          addShake(8);
+          addCameraKick('heavy', 0, -1);
         } else if (ent.material === 'tnt') {
           tntExplodedCount++;
+          runStats.tntExploded++;
+          recordMissionProgress('tntAndCrits', 1);
           registerComboBreak(pos.x, pos.y);
           queueExplosion(
             pos.x,
@@ -1491,7 +1734,7 @@ window.AB.Game = (function () {
           Particles.spawnDebris(pos.x, pos.y, ent.material, 12, 1.0);
           registerComboBreak(pos.x, pos.y);
           addScore(matCfg.score, pos.x, pos.y - 8, '#FFF8DC', 0.88, true);
-          addShake(4.2);
+          addCameraKick('light', ent.body.velocity.x, ent.body.velocity.y);
         }
       }
     }
@@ -1512,7 +1755,7 @@ window.AB.Game = (function () {
       Particles.spawnExplosion(ex.x, ex.y, effRadius);
       Particles.spawnScorch(ex.x, effRadius);
       Particles.spawnComicBurst(ex.x, ex.y - 22, 'KABOOM!', '#FACC15', 1.15);
-      addShake(18);
+      addCameraKick('explosion', (ex.x - cam.x) * 0.01, -0.5);
       addHitstop(CFG.JUICE.HITSTOP_EXPLOSION_MS);
       applyRadialImpulse(ex.x, ex.y, effRadius, ex.force * blastMult, ex.damage * getUpgradeMult('power'), ex.sourceEnt);
       spawnExplosionShrapnel(ex.x, ex.y);
@@ -1629,40 +1872,49 @@ window.AB.Game = (function () {
   function enterVictory() {
     if (gameState === STATE.VICTORY) return;
     gameState = STATE.VICTORY;
+    Audio.setIntensity(0);
 
-    // Award 10,000 bonus per unused bird!
+    // Award 10,000 bonus per unused bird (skill runs only; Eagle clears earn Eagle Feather medal!)
     const unusedCount = birdQueue.length + (loadedBird ? 1 : 0);
-    for (let i = 0; i < unusedCount; i++) {
-      const bx = SLING.X - i * 46;
-      const by = WORLD.GROUND_Y - 58;
-      addScore(CFG.SCORE.UNUSED_BIRD_BONUS, bx, by, '#FFE066', 1.18);
+    if (!usedMightyEagleThisRun) {
+      for (let i = 0; i < unusedCount; i++) {
+        const bx = SLING.X - i * 46;
+        const by = WORLD.GROUND_Y - 58;
+        addScore(CFG.SCORE.UNUSED_BIRD_BONUS, bx, by, '#FFE066', 1.18);
+      }
     }
 
-    // 1-Shot Clear bonus!
-    const oneShotClear = birdsFiredCount <= 1;
+    // 1-Shot Clear bonus (skill runs only)!
+    const oneShotClear = !usedMightyEagleThisRun && birdsFiredCount <= 1;
     if (oneShotClear) {
       trickShotsCount++;
       addScore(CFG.SCORE.ONE_SHOT_CLEAR_BONUS, SLING.X + 200, WORLD.GROUND_Y - 140, '#FACC15', 1.25);
     }
 
     const lvl = activeLevelDef || window.AB.LEVELS[currentLevelIdx];
-    let earnedStars = 1;
-    if (score >= lvl.stars[2]) earnedStars = 3;
-    else if (score >= lvl.stars[1]) earnedStars = 2;
+    const eagleCleared = usedMightyEagleThisRun && !lvl.isEndless && !lvl.isCustom;
+    let earnedStars = 0;
+    if (!eagleCleared) {
+      earnedStars = 1;
+      if (score >= lvl.stars[2]) earnedStars = 3;
+      else if (score >= lvl.stars[1]) earnedStars = 2;
+    }
 
-    const challengeMet = evaluateChallenge(lvl);
+    const challengeMet = !eagleCleared && evaluateChallenge(lvl);
 
-    // Style Rank calculation (S+, S, A, B)
-    let styleRank = 'B';
-    if (earnedStars === 3 && (oneShotClear || challengeMet || trickShotsCount >= 2)) styleRank = 'S+';
-    else if (earnedStars === 3) styleRank = 'S';
-    else if (earnedStars === 2) styleRank = 'A';
+    // Style Rank calculation (S+, S, A, B, or EAGLE for Mighty Eagle clears!)
+    let styleRank = eagleCleared ? 'EAGLE' : 'B';
+    if (!eagleCleared) {
+      if (earnedStars === 3 && (oneShotClear || challengeMet || trickShotsCount >= 2)) styleRank = 'S+';
+      else if (earnedStars === 3) styleRank = 'S';
+      else if (earnedStars === 2) styleRank = 'A';
+    }
 
-    // Earn Gold Coins purely from skillful play!
+    // Earn Gold Coins purely from play!
     const earnedCoins = Math.max(
       20,
       Math.round((score / 1000) * CFG.SCORE.COINS_PER_1000_SCORE) +
-        earnedStars * CFG.SCORE.COINS_PER_STAR +
+        (eagleCleared ? 30 : earnedStars * CFG.SCORE.COINS_PER_STAR) +
         (challengeMet ? 40 : 0) +
         (lvl.isEndless ? endlessWave * 15 : 0)
     );
@@ -1684,11 +1936,16 @@ window.AB.Game = (function () {
       saveProgress(progress);
     } else if (!lvl.isCustom) {
       const prevBest = progress.bestScores[lvl.id] || 0;
-      isNewBest = score > prevBest;
-      if (isNewBest) progress.bestScores[lvl.id] = score;
-      bestScoreVal = progress.bestScores[lvl.id];
-      progress.stars[lvl.id] = Math.max(progress.stars[lvl.id] || 0, earnedStars);
-      if (challengeMet) progress.challenges[lvl.id] = true;
+      if (!eagleCleared) {
+        isNewBest = score > prevBest;
+        if (isNewBest) progress.bestScores[lvl.id] = score;
+        progress.stars[lvl.id] = Math.max(progress.stars[lvl.id] || 0, earnedStars);
+        if (challengeMet) progress.challenges[lvl.id] = true;
+      } else {
+        progress.eagleMedals = progress.eagleMedals || {};
+        progress.eagleMedals[lvl.id] = true;
+      }
+      bestScoreVal = progress.bestScores[lvl.id] || score;
       progress.unlocked = Math.max(progress.unlocked || 1, Math.min(window.AB.LEVELS.length, lvl.id + 1));
       saveProgress(progress);
     } else {
@@ -1716,10 +1973,12 @@ window.AB.Game = (function () {
         bestScore: bestScoreVal,
         isNewBest,
         stars: earnedStars,
+        eagleCleared,
         styleRank,
         earnedCoins,
         totalCoins: progress.coins,
         unusedBirds: unusedCount,
+        runStats: { ...runStats },
         challenge: lvl.challenge || null,
         challengeMet,
         hasNext: Boolean(lvl.isEndless) || (!lvl.isCustom && currentLevelIdx < window.AB.LEVELS.length - 1),
@@ -1730,7 +1989,13 @@ window.AB.Game = (function () {
   function enterDefeat() {
     if (gameState === STATE.DEFEAT) return;
     gameState = STATE.DEFEAT;
+    Audio.setIntensity(0);
     pigTauntTimer = 8.0;
+    defeatNoteTimer = 0.25;
+    // Distinct Defeat visual vocabulary: surviving pigs celebrate with cheeky music notes!
+    for (let i = 0; i < pigs.length; i++) {
+      if (!pigs[i].dead) Particles.spawnMusicNote(pigs[i].body.position.x, pigs[i].body.position.y - pigs[i].radius);
+    }
     Audio.playDefeat();
     notifyHUD();
     if (uiCallbacks.onDefeat) {
@@ -1740,6 +2005,7 @@ window.AB.Game = (function () {
         isCustom: Boolean(lvl.isCustom),
         score,
         pigsLeft: pigs.filter((p) => !p.dead).length,
+        runStats: { ...runStats },
       });
     }
   }
@@ -1905,6 +2171,8 @@ window.AB.Game = (function () {
     if (id === 'mighty_eagle') {
       if (eagle.active) return false;
       powerupCharges[id]--;
+      usedMightyEagleThisRun = true;
+      runStats.usedMightyEagle = true;
       const lvl = activeLevelDef || window.AB.LEVELS[currentLevelIdx];
       eagle.active = true;
       eagle.progress = 0;
@@ -1915,7 +2183,7 @@ window.AB.Game = (function () {
       eagle.skyDim = 0.05;
       eagle.flashAlpha = 0;
       Audio.playEagleScreech();
-      emitEventBanner('🦅 ĐẠI BÀNG HUYỀN THOẠI XUẤT KÍCH!', 'fire');
+      emitEventBanner('ĐẠI BÀNG HUYỀN THOẠI XUẤT KÍCH!', 'fire');
       emitGameEvent('mighty_eagle');
       focusOnOverview();
       notifyHUD();
@@ -1954,9 +2222,9 @@ window.AB.Game = (function () {
     // Colossal seismic strike right as the Eagle sweeps through the fortress!
     if (!eagle.struck && eagle.x >= eagle.targetX - 80) {
       eagle.struck = true;
-      eagle.flashAlpha = 0.85;
+      eagle.flashAlpha = settings.reducedMotion ? 0 : 0.85;
       Audio.playEagleCrash();
-      addShake(24);
+      addCameraKick('seismic', 1, 0.35);
       addHitstop(80);
       Particles.spawnExplosion(eagle.targetX, WORLD.GROUND_Y - 130, 320);
       Particles.spawnScorch(eagle.targetX - 100, 220);
@@ -2041,6 +2309,7 @@ window.AB.Game = (function () {
     const dtSec = simDtMs / 1000;
     timeSec += dtMs / 1000;
     if (pigTauntTimer > 0) pigTauntTimer = Math.max(0, pigTauntTimer - dtMs / 1000);
+    if (birdCheerTimer > 0) birdCheerTimer = Math.max(0, birdCheerTimer - dtMs / 1000);
     if (frostFlashAlpha > 0) frostFlashAlpha = Math.max(0, frostFlashAlpha - dtMs / 550);
     if (comboTimerMs > 0) {
       comboTimerMs -= dtMs;
@@ -2050,15 +2319,28 @@ window.AB.Game = (function () {
       }
     }
 
+    // Update adaptive BGM intensity smoothly from live gameplay state
+    const kingRaging = pigs.some((p) => !p.dead && p.tier === 'king' && p.raging);
+    Audio.setIntensity(kingRaging ? 2 : comboCount >= 4 ? 1 : 0);
+
+    // Distinct Defeat celebration: surviving pigs float cheeky musical notes
+    if (gameState === STATE.DEFEAT) {
+      defeatNoteTimer -= dtMs / 1000;
+      if (defeatNoteTimer <= 0) {
+        defeatNoteTimer = 0.9;
+        for (let i = 0; i < pigs.length; i++) {
+          if (!pigs[i].dead && Math.random() < 0.55) {
+            Particles.spawnMusicNote(pigs[i].body.position.x, pigs[i].body.position.y - pigs[i].radius);
+          }
+        }
+      }
+    }
+
     // Update particles even during hitstop so impacts feel crisp & juicy
     Particles.update(dtSec);
 
-    // Decay screen shake
-    if (shakeAmp > 0.15) {
-      shakeAmp *= CFG.JUICE.SHAKE_DECAY;
-    } else {
-      shakeAmp = 0;
-    }
+    // Step tiered directional camera kick cleanly back to exact zero
+    stepCameraKick(dtMs);
 
     // Smooth Antigravity AI auto-draw & launch animation
     if (aiShot.active) {
@@ -2136,10 +2418,14 @@ window.AB.Game = (function () {
       }
     }
 
-    // Hitstop freezes physics briefly on massive collisions/explosions
+    // Hitstop freezes physics briefly on massive collisions/explosions — buffered player inputs execute immediately on exit!
     if (hitstopMs > 0) {
-      hitstopMs -= dtMs;
+      hitstopMs = Math.max(0, hitstopMs - dtMs);
       return;
+    }
+    if (bufferedAbility) {
+      bufferedAbility = false;
+      triggerActiveBirdAbility();
     }
 
     if (gameState === STATE.MENU || (window.AB.Editor && window.AB.Editor.isActive())) {
@@ -2187,10 +2473,38 @@ window.AB.Game = (function () {
       return;
     }
 
-    // Update visual timers (flash, squash, TNT countdown fuse, bumpers, shrapnel, Bomb fuse)
+    // Update visual timers (flash, squash, TNT countdown fuse, bumpers, banners, shrapnel, Bomb fuse)
     for (let i = 0; i < bumpers.length; i++) {
       if (bumpers[i].compress > 0.01) bumpers[i].compress *= 0.84;
       else bumpers[i].compress = 0;
+    }
+
+    // Keep banners physically anchored to their host roof block — detach & tumble if broken/toppled!
+    for (let i = 0; i < banners.length; i++) {
+      const bn = banners[i];
+      if (bn.alpha <= 0) continue;
+      if (!bn.detached) {
+        const hb = bn.hostBlock;
+        if (!hb || hb.dead || Math.abs(hb.body.angle) > 0.55) {
+          bn.detached = true;
+          bn.vx = (Math.random() - 0.5) * 4;
+          bn.vy = -2.5;
+          bn.vAngle = (Math.random() < 0.5 ? -1 : 1) * 0.14;
+        } else {
+          const cos = Math.cos(hb.body.angle);
+          const sin = Math.sin(hb.body.angle);
+          bn.x = hb.body.position.x + bn.offsetX * cos - bn.offsetY * sin;
+          bn.y = hb.body.position.y + bn.offsetX * sin + bn.offsetY * cos;
+          bn.angle = hb.body.angle;
+        }
+      } else {
+        const sc = dtSec * 60;
+        bn.vy += 0.32 * sc;
+        bn.x += bn.vx * sc;
+        bn.y += bn.vy * sc;
+        bn.angle += bn.vAngle * sc;
+        bn.alpha = Math.max(0, bn.alpha - dtSec * 1.15);
+      }
     }
 
     for (let i = 0; i < shrapnel.length; i++) {
@@ -2323,12 +2637,31 @@ window.AB.Game = (function () {
     }
     processPendingQueue();
 
-    // Sample trail dots & modulate airborne wind/whoosh audio for primary flying bird
+    // Sample trail dots, render-only high-speed afterimages, and airborne wind/whoosh audio
     const leadBird = activeBirds[0];
     if (leadBird && !leadBird.dead && !leadBird.hasImpacted) {
       const pos = leadBird.body.position;
       const spd = Math.hypot(leadBird.body.velocity.x, leadBird.body.velocity.y);
       const isDashing = leadBird.type === 'yellow' && leadBird.abilityUsed;
+      const highSpeedTrail =
+        isDashing ||
+        leadBird.boomerangTimerMs > 0 ||
+        (leadBird.bouncedOffSpring && spd > 12) ||
+        ((leadBird.isGiant || leadBird.type === 'terence') && spd > 14);
+      if (highSpeedTrail && !settings.reducedMotion) {
+        afterimageAccMs += simDtMs;
+        if (afterimageAccMs >= 36) {
+          afterimageAccMs = 0;
+          Particles.spawnAfterimage(
+            pos.x,
+            pos.y,
+            leadBird.body.angle,
+            leadBird.radius,
+            CFG.BIRDS[leadBird.type].color,
+            leadBird.type
+          );
+        }
+      }
       Audio.updateFlightLoop(spd, leadBird.body.velocity.y, isDashing);
       if (!lastTrailSamplePos || Math.hypot(pos.x - lastTrailSamplePos.x, pos.y - lastTrailSamplePos.y) > 26) {
         currentTrailDots.push({ x: pos.x, y: pos.y });
@@ -2474,12 +2807,13 @@ window.AB.Game = (function () {
     const pt = getCanvasPos(e);
     const wpt = screenToWorld(pt.x, pt.y);
 
-    // If bird is flying, tap/click anywhere triggers its special ability
+    // If bird is flying, tap/click anywhere triggers (or buffers during hitstop!) its special ability
     if (gameState === STATE.FLYING || gameState === STATE.SETTLING) {
       const mainBird = activeBirds[0];
       if (mainBird && !mainBird.dead && !mainBird.abilityUsed) {
         if (mainBird.type === 'black' || !mainBird.hasImpacted) {
-          triggerActiveBirdAbility();
+          if (hitstopMs > 0) bufferedAbility = true;
+          else triggerActiveBirdAbility();
           return;
         }
       }
@@ -2635,7 +2969,8 @@ window.AB.Game = (function () {
         e.preventDefault();
         const mainBird = activeBirds[0];
         if (mainBird && !mainBird.dead && !mainBird.abilityUsed && (mainBird.type === 'black' || !mainBird.hasImpacted)) {
-          triggerActiveBirdAbility();
+          if (hitstopMs > 0) bufferedAbility = true;
+          else triggerActiveBirdAbility();
         } else if (gameState === STATE.SETTLING && postImpactMs > 900) {
           // Fast-forward settle when player presses Space
           checkRoundEndOrNextBird();
@@ -2682,7 +3017,7 @@ window.AB.Game = (function () {
     const rect = canvas.parentElement.getBoundingClientRect();
     viewW = Math.max(320, rect.width);
     viewH = Math.max(240, rect.height);
-    dpr = Math.min(2, window.devicePixelRatio || 1);
+    dpr = settings.lowQuality ? 1 : Math.min(2, window.devicePixelRatio || 1);
     canvas.width = Math.round(viewW * dpr);
     canvas.height = Math.round(viewH * dpr);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -2694,22 +3029,30 @@ window.AB.Game = (function () {
     const rawDt = Math.min(WORLD.MAX_FRAME_DT, now - lastRafTime);
     lastRafTime = now;
 
-    accumulator += rawDt;
-    while (accumulator >= WORLD.FIXED_DT) {
-      stepFixed(WORLD.FIXED_DT);
-      accumulator -= WORLD.FIXED_DT;
+    if (!debugPaused) {
+      accumulator += rawDt;
+      while (accumulator >= WORLD.FIXED_DT) {
+        stepFixed(WORLD.FIXED_DT);
+        accumulator -= WORLD.FIXED_DT;
+      }
     }
 
-    const shakeX = shakeAmp > 0.2 ? (Math.random() * 2 - 1) * shakeAmp : 0;
-    const shakeY = shakeAmp > 0.2 ? (Math.random() * 2 - 1) * shakeAmp : 0;
+    const shakeX = settings.reducedMotion ? 0 : camKick.offsetX;
+    const shakeY = settings.reducedMotion ? 0 : camKick.offsetY;
+    const shakeRot = settings.reducedMotion ? 0 : camKick.offsetRot;
 
     Renderer.render(ctx, viewW, viewH, {
       cam,
       shakeX,
       shakeY,
+      shakeRot,
       timeSec,
       theme: (window.AB.Editor && window.AB.Editor.isActive()) ? window.AB.Editor.getTheme() : currentTheme,
+      gameState,
+      reducedMotion: settings.reducedMotion,
+      lowQuality: settings.lowQuality,
       pigTauntTimer,
+      birdCheerTimer,
       editorState: window.AB.Editor ? window.AB.Editor.getOverlayState() : null,
       blocks,
       pigs,
@@ -2731,10 +3074,10 @@ window.AB.Game = (function () {
       aimDots,
       aiAimDots,
       laserSightActive,
-      frostFlashAlpha,
+      frostFlashAlpha: settings.reducedMotion ? 0 : frostFlashAlpha,
       lastTrailDots,
       currentTrailDots,
-      slowMoAlpha,
+      slowMoAlpha: settings.reducedMotion ? 0 : slowMoAlpha,
     });
 
     requestAnimationFrame(loop);
@@ -3056,6 +3399,45 @@ window.AB.Game = (function () {
       notifyHUD();
     },
 
+    getSettings() {
+      return { ...settings };
+    },
+
+    setReducedMotion(val) {
+      settings.reducedMotion = Boolean(val);
+      if (settings.reducedMotion) {
+        camKick.active = false;
+        camKick.offsetX = 0;
+        camKick.offsetY = 0;
+        camKick.offsetRot = 0;
+      }
+      saveSettings();
+      notifyHUD();
+    },
+
+    setLowQuality(val) {
+      settings.lowQuality = Boolean(val);
+      if (Particles && Particles.setLowQuality) Particles.setLowQuality(settings.lowQuality);
+      saveSettings();
+      resize();
+      notifyHUD();
+    },
+
+    getMissions() {
+      const list = CFG.MISSIONS || [];
+      const mp = (progress.missions && progress.missions.progress) || {};
+      const mc = (progress.missions && progress.missions.claimed) || {};
+      return list.map((m) => ({
+        ...m,
+        current: Math.min(m.target, mp[m.id] || 0),
+        claimed: Boolean(mc[m.id]),
+        ready: !mc[m.id] && (mp[m.id] || 0) >= m.target,
+      }));
+    },
+
+    claimMission,
+    resetMissionsIfAllClaimed,
+
     getProgress() {
       return progress;
     },
@@ -3063,5 +3445,101 @@ window.AB.Game = (function () {
     getCurrentLevelIndex() {
       return currentLevelIdx;
     },
+
+    // Maintained Machine-Readable Debug & Mechanic Probe Handle (probing-web-game-mechanics)
+    _debug: {
+      getState() {
+        const lvl = activeLevelDef || window.AB.LEVELS[currentLevelIdx];
+        return {
+          gameState,
+          levelId: lvl ? lvl.id : 0,
+          levelName: lvl ? lvl.name : '',
+          score,
+          birdsLeft: birdQueue.length + (loadedBird ? 1 : 0),
+          pigsLeft: pigs.filter((p) => !p.dead).length,
+          blocksLeft: blocks.filter((b) => !b.dead).length,
+          hitstopMs,
+          bufferedAbility,
+          usedMightyEagleThisRun,
+          cam: { x: Number(cam.x.toFixed(2)), y: Number(cam.y.toFixed(2)), zoom: Number(cam.zoom.toFixed(3)) },
+          camKick: {
+            active: camKick.active,
+            amp: Number(camKick.amp.toFixed(2)),
+            offsetX: Number(camKick.offsetX.toFixed(3)),
+            offsetY: Number(camKick.offsetY.toFixed(3)),
+            offsetRot: Number(camKick.offsetRot.toFixed(4)),
+            priority: camKick.priority,
+          },
+          settings: { ...settings },
+          runStats: { ...runStats },
+          activePopups: Particles.getActivePopups ? Particles.getActivePopups() : [],
+          activeParticles: Particles.getActiveParticleCount ? Particles.getActiveParticleCount() : 0,
+          audio: Audio.getStats ? Audio.getStats() : null,
+        };
+      },
+      visualContract() {
+        const topHud = document.querySelector('.hud-top');
+        const botHud = document.querySelector('.hud-bottom');
+        const banner = document.getElementById('event-banner');
+        const boss = document.getElementById('boss-bar');
+        const combo = document.getElementById('combo-badge');
+        const rectOf = (el) => {
+          if (!el || el.classList.contains('hidden') || getComputedStyle(el).display === 'none') return null;
+          const r = el.getBoundingClientRect();
+          return { x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height) };
+        };
+        return {
+          ...CFG.VISUAL_CONTRACT,
+          viewport: { w: viewW, h: viewH, dpr },
+          hudRects: {
+            top: rectOf(topHud),
+            bottom: rectOf(botHud),
+            banner: rectOf(banner),
+            boss: rectOf(boss),
+            combo: rectOf(combo),
+          },
+        };
+      },
+      setPaused(flag) {
+        debugPaused = Boolean(flag);
+      },
+      step(frames = 1) {
+        for (let i = 0; i < frames; i++) stepFixed(WORLD.FIXED_DT);
+      },
+      triggerKick(tier, dx = 1, dy = 0) {
+        addCameraKick(tier, dx, dy);
+      },
+      triggerHitstop(ms = 60) {
+        addHitstop(ms);
+      },
+      bufferAbilityNow() {
+        bufferedAbility = true;
+      },
+      spawnTestPopups(count = 6, x = 1280, y = 420, value = 500) {
+        for (let i = 0; i < count; i++) {
+          Particles.spawnFloatingText(x + (i % 3) * 14, y - Math.floor(i / 3) * 10, `+${value}`, '#FFF8DC', 0.9, value);
+        }
+        return Particles.getActivePopups();
+      },
+      setAudioHidden(flag) {
+        if (Audio.setHostHiddenForTest) Audio.setHostHiddenForTest(flag);
+      },
+      emitBanner(text, tone = 'fire') {
+        emitEventBanner(text, tone);
+      },
+      forceVictory(withEagle = false) {
+        usedMightyEagleThisRun = Boolean(withEagle);
+        runStats.usedMightyEagle = Boolean(withEagle);
+        for (let i = 0; i < pigs.length; i++) pigs[i].dead = true;
+        enterVictory();
+      },
+      forceDefeat() {
+        birdQueue = [];
+        loadedBird = null;
+        enterDefeat();
+      },
+    },
   };
 })();
+
+window.AB.Debug = window.AB.Game._debug;

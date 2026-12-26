@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Angry Birds v2.0 — Deterministic Mechanic & Readability Probe Suite</title>
+  <style>
+    body {
+      margin: 0;
+      font-family: 'Plus Jakarta Sans', system-ui, sans-serif;
+      background: #F7F7F8;
+      color: #111827;
+      display: grid;
+      grid-template-columns: 440px 1fr;
+      height: 100vh;
+      overflow: hidden;
+    }
+    #panel {
+      background: #FFFFFF;
+      border-right: 1px solid #E5E7EB;
+      padding: 16px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    h1 { font-size: 16px; margin: 0; }
+    #summary {
+      font-family: ui-monospace, monospace;
+      font-size: 12.5px;
+      font-weight: 700;
+      padding: 8px 10px;
+      border-radius: 6px;
+      border: 1px solid #E5E7EB;
+      background: #F7F7F8;
+    }
+    #summary.pass { background: #F0FDF4; border-color: #86EFAC; color: #166534; }
+    #summary.fail { background: #FEF2F2; border-color: #FCA5A5; color: #991B1B; }
+    .row {
+      border: 1px solid #E5E7EB;
+      border-radius: 6px;
+      padding: 8px 10px;
+      font-size: 12px;
+      background: #FFFFFF;
+    }
+    .row.pass { border-left: 4px solid #16A34A; }
+    .row.fail { border-left: 4px solid #DC2626; background: #FEF2F2; }
+    .row-title { font-weight: 700; margin-bottom: 3px; }
+    .row-detail { font-family: ui-monospace, monospace; font-size: 11px; color: #4B5563; white-space: pre-wrap; }
+    #game-frame {
+      width: 100%;
+      height: 100%;
+      border: none;
+      display: block;
+    }
+  </style>
+</head>
+<body>
+  <aside id="panel">
+    <h1>Mechanic &amp; Readability Probe Suite</h1>
+    <div id="summary">Running deterministic probes…</div>
+    <div id="results"></div>
+  </aside>
+  <iframe id="game-frame" src="../index.html"></iframe>
+
+  <script>
+    const resultsEl = document.getElementById('results');
+    const summaryEl = document.getElementById('summary');
+    const frame = document.getElementById('game-frame');
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    const report = [];
+
+    function addResult(name, pass, detail) {
+      report.push({ name, pass, detail });
+      const div = document.createElement('div');
+      div.className = `row ${pass ? 'pass' : 'fail'}`;
+      div.innerHTML = `<div class="row-title">${pass ? 'PASS' : 'FAIL'} · ${name}</div><div class="row-detail">${detail}</div>`;
+      resultsEl.appendChild(div);
+    }
+
+    function rectsOverlap(a, b) {
+      if (!a || !b) return false;
+      return !(a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y);
+    }
+
+    frame.addEventListener('load', async () => {
+      try {
+        await sleep(300);
+        const W = frame.contentWindow;
+        const D = frame.contentDocument;
+        const pageErrors = [];
+        W.addEventListener('error', (e) => pageErrors.push(e.message || String(e)));
+        W.addEventListener('unhandledrejection', (e) => pageErrors.push(String(e.reason)));
+
+        const Debug = W.AB.Debug;
+        const Game = W.AB.Game;
+        const Audio = W.AB.Audio;
+
+        // Close initial menu modal cleanly
+        D.getElementById('menu-overlay').classList.add('hidden');
+
+        // 1. Tower Stability — Level 9 & Level 10 (2.2s passive physics settle, 0 self-collapse)
+        Game.startLevel(8, true);
+        await sleep(2200);
+        const s9 = Debug.getState();
+        addResult(
+          'Level 9 (Hầm Mỏ Pha Lê) Stability',
+          s9.levelId === 9 && s9.score === 0 && s9.pigsLeft === 5,
+          `levelId=${s9.levelId} score=${s9.score} pigsLeft=${s9.pigsLeft} blocksLeft=${s9.blocksLeft}`
+        );
+
+        Game.startLevel(9, true);
+        await sleep(2200);
+        const s10 = Debug.getState();
+        addResult(
+          'Level 10 (Đế Chế Hoàng Kim) Stability',
+          s10.levelId === 10 && s10.score === 0 && s10.pigsLeft === 5,
+          `levelId=${s10.levelId} score=${s10.score} pigsLeft=${s10.pigsLeft} blocksLeft=${s10.blocksLeft}`
+        );
+
+        // 2. Coinciding Center Notices Overlap Check (Boss Bar + Combo Badge + Event Banner simultaneously!)
+        D.getElementById('combo-badge').classList.remove('hidden');
+        Debug.emitBanner('VUA HEO NỔI GIẬN! HẠ GỤC NGAY!', 'fire');
+        await sleep(60);
+        const vc = Debug.visualContract();
+        const rBoss = vc.hudRects.boss;
+        const rCombo = vc.hudRects.combo;
+        const rBanner = vc.hudRects.banner;
+        const ovBC = rectsOverlap(rBoss, rCombo);
+        const ovCB = rectsOverlap(rCombo, rBanner);
+        const ovBB = rectsOverlap(rBoss, rBanner);
+        addResult(
+          'Coinciding HUD Notices Zero-Overlap',
+          Boolean(rBoss && rCombo && rBanner && !ovBC && !ovCB && !ovBB),
+          `boss=${JSON.stringify(rBoss)}\ncombo=${JSON.stringify(rCombo)}\nbanner=${JSON.stringify(rBanner)}\noverlaps=[${ovBC},${ovCB},${ovBB}]`
+        );
+        D.getElementById('combo-badge').classList.add('hidden');
+
+        // 3. Probe A — Popup Coalescing & Safe-Zone Clamping
+        W.AB.Particles.clear();
+        const popups = Debug.spawnTestPopups(6, 1280, 420, 500);
+        const topClamp = Debug.spawnTestPopups(1, 900, 12, 250);
+        const mainCoalesced = popups.find((p) => p.numericValue === 3000);
+        const clampedY = topClamp.find((p) => p.numericValue === 250);
+        addResult(
+          'Probe A: Popup Coalescing & Safe-Zone Clamping',
+          popups.length === 1 && Boolean(mainCoalesced) && Boolean(clampedY && clampedY.y >= 118),
+          `coalescedCount=${popups.length}, mergedTotal=${mainCoalesced ? mainCoalesced.numericValue : 'none'}, clampedY=${clampedY ? clampedY.y : 'none'} (min=118)`
+        );
+
+        // 4. Probe B — Tiered Directional Camera Kick Zero-Drift & Reduced Motion
+        Debug.setPaused(true);
+        const baseCam = Debug.getState().cam;
+        Debug.triggerKick('explosion', 1, 0);
+        Debug.step(1);
+        const peakKick = Debug.getState().camKick;
+        Debug.step(40);
+        const settledState = Debug.getState();
+        const camDriftX = Math.abs(settledState.cam.x - baseCam.x);
+        const returnedZero =
+          settledState.camKick.offsetX === 0 &&
+          settledState.camKick.offsetY === 0 &&
+          settledState.camKick.offsetRot === 0;
+
+        Game.setReducedMotion(true);
+        Debug.triggerKick('seismic', 1, 0);
+        Debug.step(2);
+        const rmKick = Debug.getState().camKick;
+        const rmZero = rmKick.offsetX === 0 && rmKick.offsetY === 0 && rmKick.offsetRot === 0;
+        Game.setReducedMotion(false);
+        Debug.setPaused(false);
+        addResult(
+          'Probe B: Camera Kick Zero-Drift & Reduced Motion',
+          Math.abs(peakKick.offsetX) > 1 && returnedZero && camDriftX < 0.05 && rmZero,
+          `peakOffsetX=${peakKick.offsetX}, peakRot=${peakKick.offsetRot}\npost40Frames=[${settledState.camKick.offsetX},${settledState.camKick.offsetY},${settledState.camKick.offsetRot}], camDriftX=${camDriftX.toFixed(3)}\nreducedMotionOffset=[${rmKick.offsetX},${rmKick.offsetY},${rmKick.offsetRot}]`
+        );
+
+        // 5. Probe C — Audio Host Visibility Policy (hidden suspend & suppression, clean resume)
+        Audio.unlock();
+        Debug.setAudioHidden(true);
+        const beforeSup = Debug.getState().audio.eventsSuppressedHidden;
+        Audio.playBreak('wood');
+        const hiddenAudio = Debug.getState().audio;
+        Debug.setAudioHidden(false);
+        const visibleAudio = Debug.getState().audio;
+        addResult(
+          'Probe C: Audio Host Visibility Policy',
+          hiddenAudio.pageHidden === true &&
+            hiddenAudio.musicRunning === false &&
+            hiddenAudio.eventsSuppressedHidden > beforeSup &&
+            visibleAudio.pageHidden === false &&
+            visibleAudio.visibilityResumes >= 1,
+          `hidden={pageHidden:${hiddenAudio.pageHidden}, musicRunning:${hiddenAudio.musicRunning}, suppressedDelta:${hiddenAudio.eventsSuppressedHidden - beforeSup}}\nresumed={pageHidden:${visibleAudio.pageHidden}, resumes:${visibleAudio.visibilityResumes}}`
+        );
+
+        // 6. Probe D — Hitstop Input Buffering (Space during hitstop fires right after hitstop!)
+        Game.startLevel(9, true);
+        Game.executeAIShot({ angle_deg: 38, power_pct: 88, ability_mode: 'none' });
+        await sleep(650);
+        Debug.triggerHitstop(120);
+        W.dispatchEvent(new W.KeyboardEvent('keydown', { code: 'Space', bubbles: true }));
+        const duringHitstop = Debug.getState().bufferedAbility;
+        await sleep(240);
+        const afterHitstop = Debug.getState().bufferedAbility;
+        addResult(
+          'Probe D: Hitstop Input Buffering',
+          duringHitstop === true && afterHitstop === false,
+          `bufferedDuringHitstop=${duringHitstop}, bufferedAfterHitstop=${afterHitstop}`
+        );
+
+        // 7. Probe E — Mighty Eagle Feather Medal Balance + Telemetry + Distinct Defeat Vocabulary
+        Debug.forceVictory(true);
+        await sleep(80);
+        const eagleBarVisible = !D.getElementById('result-eagle-medal').classList.contains('hidden');
+        const starsHidden = D.getElementById('result-stars').style.display === 'none';
+        const rankText = D.getElementById('result-rank').textContent.trim();
+        const telVisible = D.getElementById('tel-shots').textContent !== '';
+
+        Game.startLevel(9, true);
+        Debug.forceDefeat();
+        await sleep(80);
+        const defeatTitle = D.getElementById('result-title').textContent.trim();
+        const defeatEagleHidden = D.getElementById('result-eagle-medal').classList.contains('hidden');
+        addResult(
+          'Probe E: Eagle Medal Balance & Distinct Defeat',
+          eagleBarVisible && starsHidden && rankText === 'EG' && telVisible && defeatTitle === 'Còn heo sống sót' && defeatEagleHidden,
+          `eagleVictory={medalVisible:${eagleBarVisible}, starsHidden:${starsHidden}, rank:"${rankText}", telRendered:${telVisible}}\ndefeat={title:"${defeatTitle}", eagleHidden:${defeatEagleHidden}}`
+        );
+
+        // 8. Zero Console / Page Errors
+        addResult(
+          'Runtime Health (Zero Page Errors)',
+          pageErrors.length === 0,
+          pageErrors.length === 0 ? '0 uncaught page errors' : pageErrors.join('\n')
+        );
+
+        const passed = report.filter((r) => r.pass).length;
+        summaryEl.textContent = `SUMMARY: ${passed}/${report.length} PROBES PASSED`;
+        summaryEl.className = passed === report.length ? 'pass' : 'fail';
+        document.title = `PROBES ${passed}/${report.length}`;
+      } catch (err) {
+        summaryEl.textContent = `RUNNER ERROR: ${err.message || err}`;
+        summaryEl.className = 'fail';
+      }
+    });
+  </script>
+</body>
+</html>

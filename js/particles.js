@@ -1,15 +1,18 @@
-// Pre-allocated Object Pool for particles, shockwaves, and floating score popups
+// Pre-allocated Object Pool for particles, afterimages, shockwaves, and coalescing floating score popups
 window.AB = window.AB || {};
 
 window.AB.Particles = (function () {
   const CFG = window.AB.CONFIG;
   const GROUND_Y = CFG.WORLD.GROUND_Y;
+  const VC = CFG.VISUAL_CONTRACT || { popupMinWorldY: 118, popupMaxWorldY: 740 };
+
+  let lowQuality = false;
 
   const pool = [];
   for (let i = 0; i < CFG.JUICE.PARTICLE_POOL_SIZE; i++) {
     pool.push({
       active: false,
-      kind: 'shard', // shard | feather | smoke | spark | ring
+      kind: 'shard', // shard | feather | smoke | spark | ring | note
       x: 0,
       y: 0,
       vx: 0,
@@ -29,14 +32,33 @@ window.AB.Particles = (function () {
     });
   }
 
+  // Render-only high-speed bird motion afterimages (zero GC)
+  const afterimagePool = [];
+  const afterimageCap = CFG.JUICE.AFTERIMAGE_POOL_SIZE || 28;
+  for (let i = 0; i < afterimageCap; i++) {
+    afterimagePool.push({
+      active: false,
+      x: 0,
+      y: 0,
+      angle: 0,
+      radius: 20,
+      color: '#F2C12E',
+      type: 'yellow',
+      life: 0,
+      maxLife: 0.24,
+    });
+  }
+
   const textPool = [];
   for (let i = 0; i < CFG.JUICE.FLOATING_TEXT_POOL_SIZE; i++) {
     textPool.push({
       active: false,
       x: 0,
       y: 0,
-      vy: -1.4,
+      vy: -1.35,
       text: '',
+      numericValue: 0,
+      isScore: false,
       color: '#FFFFFF',
       stroke: '#18181B',
       scale: 1,
@@ -69,17 +91,31 @@ window.AB.Particles = (function () {
 
   // Comic jagged starburst callouts (BAM!, SMASH!, KABOOM!)
   const comicPool = [];
-  for (let i = 0; i < 12; i++) {
+  for (let i = 0; i < 10; i++) {
     comicPool.push({ active: false, x: 0, y: 0, text: 'BAM!', color: '#FACC15', life: 0, maxLife: 0.42, scale: 1 });
   }
 
   let nextParticleIdx = 0;
+  let nextAfterimageIdx = 0;
   let nextTextIdx = 0;
   let nextDebrisIdx = 0;
   let nextScorchIdx = 0;
   let nextComicIdx = 0;
 
+  function rand(min, max) {
+    return min + Math.random() * (max - min);
+  }
+
+  function pick(arr) {
+    return arr[Math.floor(Math.random() * arr.length)];
+  }
+
+  function scaledCount(n) {
+    return lowQuality ? Math.max(2, Math.ceil(n * 0.48)) : n;
+  }
+
   function settleGroundDebris(p) {
+    if (lowQuality && Math.random() < 0.65) return;
     const d = groundDebrisPool[nextDebrisIdx];
     nextDebrisIdx = (nextDebrisIdx + 1) % groundDebrisPool.length;
     d.active = true;
@@ -121,21 +157,60 @@ window.AB.Particles = (function () {
     return t;
   }
 
-  function rand(min, max) {
-    return min + Math.random() * (max - min);
-  }
-
-  function pick(arr) {
-    return arr[Math.floor(Math.random() * arr.length)];
+  function clampPopupY(y) {
+    return Math.max(VC.popupMinWorldY || 118, Math.min(VC.popupMaxWorldY || 740, y));
   }
 
   return {
+    setLowQuality(flag) {
+      lowQuality = Boolean(flag);
+    },
+
+    isLowQuality() {
+      return lowQuality;
+    },
+
     clear() {
       for (let i = 0; i < pool.length; i++) pool[i].active = false;
+      for (let i = 0; i < afterimagePool.length; i++) afterimagePool[i].active = false;
       for (let i = 0; i < textPool.length; i++) textPool[i].active = false;
       for (let i = 0; i < groundDebrisPool.length; i++) groundDebrisPool[i].active = false;
       for (let i = 0; i < scorchPool.length; i++) scorchPool[i].active = false;
       for (let i = 0; i < comicPool.length; i++) comicPool[i].active = false;
+    },
+
+    spawnAfterimage(x, y, angle, radius, color, type = 'yellow') {
+      if (lowQuality) return;
+      const a = afterimagePool[nextAfterimageIdx];
+      nextAfterimageIdx = (nextAfterimageIdx + 1) % afterimagePool.length;
+      a.active = true;
+      a.x = x;
+      a.y = y;
+      a.angle = angle;
+      a.radius = radius;
+      a.color = color;
+      a.type = type;
+      a.life = 0;
+      a.maxLife = 0.22;
+    },
+
+    spawnMusicNote(x, y) {
+      const p = acquireParticle();
+      p.active = true;
+      p.kind = 'note';
+      p.x = x + rand(-14, 14);
+      p.y = y - rand(14, 24);
+      p.vx = rand(-0.6, 0.6);
+      p.vy = -rand(1.1, 1.9);
+      p.size = 13;
+      p.sizeEnd = 15;
+      p.color = pick(['#A7F36E', '#FEF08A', '#FFFFFF']);
+      p.stroke = '#18181B';
+      p.life = 0;
+      p.maxLife = 1.05;
+      p.gravity = -0.01;
+      p.drag = 0.98;
+      p.swayPhase = rand(0, Math.PI * 2);
     },
 
     spawnScorch(x, radius = 64) {
@@ -148,11 +223,22 @@ window.AB.Particles = (function () {
     },
 
     spawnComicBurst(x, y, text = 'BAM!', color = '#FACC15', scale = 1) {
+      // Prevent stacking duplicate comic bursts on top of each other within 72px
+      for (let i = 0; i < comicPool.length; i++) {
+        const ex = comicPool[i];
+        if (ex.active && ex.life < 0.25 && Math.hypot(ex.x - x, ex.y - y) < 72) {
+          ex.text = text;
+          ex.color = color;
+          ex.scale = Math.max(ex.scale, scale);
+          ex.life = 0.04;
+          return;
+        }
+      }
       const c = comicPool[nextComicIdx];
       nextComicIdx = (nextComicIdx + 1) % comicPool.length;
       c.active = true;
       c.x = x;
-      c.y = y;
+      c.y = clampPopupY(y);
       c.text = text;
       c.color = color;
       c.scale = scale;
@@ -161,7 +247,7 @@ window.AB.Particles = (function () {
     },
 
     spawnGroundDust(x, intensity = 0.6) {
-      const count = Math.max(4, Math.min(12, Math.round(5 + intensity * 7)));
+      const count = scaledCount(Math.max(4, Math.min(12, Math.round(5 + intensity * 7))));
       for (let i = 0; i < count; i++) {
         const p = acquireParticle();
         const dir = i % 2 === 0 ? 1 : -1;
@@ -185,7 +271,8 @@ window.AB.Particles = (function () {
     spawnDebris(x, y, material, count = 12, speedScale = 1) {
       const matCfg = CFG.MATERIALS[material] || CFG.MATERIALS.wood;
       const colors = matCfg.particleColors;
-      for (let i = 0; i < count; i++) {
+      const total = scaledCount(count);
+      for (let i = 0; i < total; i++) {
         const p = acquireParticle();
         const ang = rand(0, Math.PI * 2);
         const spd = rand(2.2, 8.5) * speedScale;
@@ -210,7 +297,8 @@ window.AB.Particles = (function () {
     },
 
     spawnFeathers(x, y, color, count = 8) {
-      for (let i = 0; i < count; i++) {
+      const total = scaledCount(count);
+      for (let i = 0; i < total; i++) {
         const p = acquireParticle();
         const ang = rand(0, Math.PI * 2);
         const spd = rand(1.4, 5.2);
@@ -236,9 +324,8 @@ window.AB.Particles = (function () {
     },
 
     spawnPigPop(x, y, radius = 22) {
-      // Soft comic puff cloud + shock ring
       this.spawnRing(x, y, radius * 0.8, radius * 2.5, 'rgba(255, 255, 255, 0.85)', 0.32);
-      const puffCount = 10;
+      const puffCount = scaledCount(10);
       for (let i = 0; i < puffCount; i++) {
         const p = acquireParticle();
         const ang = (i / puffCount) * Math.PI * 2 + rand(-0.2, 0.2);
@@ -261,15 +348,16 @@ window.AB.Particles = (function () {
     },
 
     spawnExplosion(x, y, radius = 200) {
-      this.spawnRing(x, y, 18, radius * 1.15, '#FF9F1C', 0.38);
-      this.spawnRing(x, y, 10, radius * 0.78, '#FFF3B0', 0.24);
+      // Extent agreement: blast ring reaches exact effective damage radius!
+      this.spawnRing(x, y, 18, radius, '#FF9F1C', 0.38);
+      this.spawnRing(x, y, 10, radius * 0.72, '#FFF3B0', 0.24);
 
-      // Fire & dark smoke billows
-      for (let i = 0; i < 24; i++) {
+      const smokeCount = scaledCount(24);
+      for (let i = 0; i < smokeCount; i++) {
         const p = acquireParticle();
         const ang = rand(0, Math.PI * 2);
         const spd = rand(2.2, 11.5);
-        const isFire = i < 14;
+        const isFire = i < smokeCount * 0.58;
         p.active = true;
         p.kind = 'smoke';
         p.x = x + rand(-14, 14);
@@ -288,8 +376,8 @@ window.AB.Particles = (function () {
         p.drag = 0.91;
       }
 
-      // Bright flying sparks
-      for (let i = 0; i < 22; i++) {
+      const sparkCount = scaledCount(22);
+      for (let i = 0; i < sparkCount; i++) {
         const p = acquireParticle();
         const ang = rand(0, Math.PI * 2);
         const spd = rand(6.5, 16.5);
@@ -329,7 +417,8 @@ window.AB.Particles = (function () {
     },
 
     spawnSparks(x, y, color = '#FFE066', count = 6) {
-      for (let i = 0; i < count; i++) {
+      const total = scaledCount(count);
+      for (let i = 0; i < total; i++) {
         const p = acquireParticle();
         const ang = rand(0, Math.PI * 2);
         const spd = rand(2, 6.5);
@@ -352,7 +441,8 @@ window.AB.Particles = (function () {
 
     spawnFrostBurst(x, y, count = 14) {
       this.spawnRing(x, y, 12, 86, '#BAE6FD', 0.34);
-      for (let i = 0; i < count; i++) {
+      const total = scaledCount(count);
+      for (let i = 0; i < total; i++) {
         const p = acquireParticle();
         const ang = rand(0, Math.PI * 2);
         const spd = rand(1.5, 6.2);
@@ -378,7 +468,8 @@ window.AB.Particles = (function () {
 
     spawnGoldenBurst(x, y, count = 26) {
       this.spawnRing(x, y, 10, 120, '#FACC15', 0.42);
-      for (let i = 0; i < count; i++) {
+      const total = scaledCount(count);
+      for (let i = 0; i < total; i++) {
         const p = acquireParticle();
         const ang = rand(0, Math.PI * 2);
         const spd = rand(3.5, 11.5);
@@ -402,18 +493,89 @@ window.AB.Particles = (function () {
       }
     },
 
-    spawnFloatingText(x, y, text, color = '#FFFFFF', scale = 1) {
+    // Smart popup coalescing + HUD safe-zone clamping (eliminates overlapping unreadable score soup!)
+    spawnFloatingText(x, y, text, color = '#FFFFFF', scale = 1, numericValue = 0) {
+      let parsedNum = numericValue;
+      if (!parsedNum && typeof text === 'string' && text.startsWith('+')) {
+        const cleaned = Number(text.slice(1).replace(/,/g, ''));
+        if (Number.isFinite(cleaned) && cleaned > 0) parsedNum = cleaned;
+      }
+      const isScore = parsedNum > 0;
+      let safeY = clampPopupY(y);
+
+      // Fold rapid nearby score popups into a single growing running total
+      if (isScore) {
+        const mergeRad = CFG.JUICE.POPUP_COALESCE_RADIUS || 82;
+        const mergeWin = CFG.JUICE.POPUP_COALESCE_WINDOW_SEC || 0.34;
+        for (let i = 0; i < textPool.length; i++) {
+          const ex = textPool[i];
+          if (!ex.active || !ex.isScore || ex.life > mergeWin) continue;
+          if (Math.hypot(ex.x - x, ex.y - safeY) <= mergeRad) {
+            ex.numericValue += parsedNum;
+            ex.text = `+${ex.numericValue.toLocaleString('en-US')}`;
+            ex.x = ex.x * 0.6 + x * 0.4;
+            ex.y = clampPopupY(Math.min(ex.y, safeY));
+            ex.scale = Math.min(1.36, Math.max(ex.scale, scale) + 0.06);
+            if (parsedNum >= 5000) ex.color = '#A7F36E';
+            ex.life = 0.06;
+            return;
+          }
+        }
+      }
+
+      // Vertical anti-overlap nudge against other active floating texts
+      for (let pass = 0; pass < 3; pass++) {
+        let bumped = false;
+        for (let i = 0; i < textPool.length; i++) {
+          const ex = textPool[i];
+          if (!ex.active) continue;
+          if (Math.abs(ex.x - x) < 76 && Math.abs(ex.y - safeY) < 28) {
+            safeY = safeY > 240 ? safeY - 30 : safeY + 30;
+            safeY = clampPopupY(safeY);
+            bumped = true;
+          }
+        }
+        if (!bumped) break;
+      }
+
       const t = acquireText();
       t.active = true;
       t.x = x;
-      t.y = y;
-      t.vy = -1.65;
+      t.y = safeY;
+      // If near top safe boundary, drift gently downward/slower instead of sliding under the top HUD!
+      t.vy = safeY < (VC.popupMinWorldY || 118) + 42 ? 0.35 : -1.45;
       t.text = text;
+      t.numericValue = parsedNum;
+      t.isScore = isScore;
       t.color = color;
       t.stroke = '#18181B';
       t.scale = scale;
       t.life = 0;
-      t.maxLife = 1.05;
+      t.maxLife = isScore ? 1.05 : 1.18;
+    },
+
+    getActivePopups() {
+      const list = [];
+      for (let i = 0; i < textPool.length; i++) {
+        const t = textPool[i];
+        if (t.active) {
+          list.push({
+            x: Math.round(t.x),
+            y: Math.round(t.y),
+            text: t.text,
+            numericValue: t.numericValue,
+            isScore: t.isScore,
+            life: Number(t.life.toFixed(2)),
+          });
+        }
+      }
+      return list;
+    },
+
+    getActiveParticleCount() {
+      let c = 0;
+      for (let i = 0; i < pool.length; i++) if (pool[i].active) c++;
+      return c;
     },
 
     update(dtSec) {
@@ -431,9 +593,9 @@ window.AB.Particles = (function () {
         p.vx *= Math.pow(p.drag, stepScale);
         p.vy = p.vy * Math.pow(p.drag, stepScale) + p.gravity * stepScale;
 
-        if (p.kind === 'feather') {
+        if (p.kind === 'feather' || p.kind === 'note') {
           p.swayPhase += dtSec * 6.5;
-          p.x += (p.vx + Math.sin(p.swayPhase) * 0.9) * stepScale;
+          p.x += (p.vx + Math.sin(p.swayPhase) * 0.75) * stepScale;
           p.y += p.vy * stepScale;
           p.angle += p.vAngle * stepScale;
         } else {
@@ -442,7 +604,6 @@ window.AB.Particles = (function () {
           p.angle += p.vAngle * stepScale;
         }
 
-        // Bounce shards off ground and settle small chips permanently on the grass
         if (p.kind === 'shard' && p.y > GROUND_Y - 3) {
           p.y = GROUND_Y - 3;
           if (Math.abs(p.vy) < 1.35 && Math.abs(p.vx) < 1.8) {
@@ -456,6 +617,13 @@ window.AB.Particles = (function () {
         }
       }
 
+      for (let i = 0; i < afterimagePool.length; i++) {
+        const a = afterimagePool[i];
+        if (!a.active) continue;
+        a.life += dtSec;
+        if (a.life >= a.maxLife) a.active = false;
+      }
+
       for (let i = 0; i < textPool.length; i++) {
         const t = textPool[i];
         if (!t.active) continue;
@@ -464,7 +632,7 @@ window.AB.Particles = (function () {
           t.active = false;
           continue;
         }
-        t.y += t.vy * stepScale;
+        t.y = clampPopupY(t.y + t.vy * stepScale);
         t.vy *= Math.pow(0.96, stepScale);
       }
 
@@ -476,8 +644,36 @@ window.AB.Particles = (function () {
       }
     },
 
+    renderAfterimages(ctx) {
+      for (let i = 0; i < afterimagePool.length; i++) {
+        const a = afterimagePool[i];
+        if (!a.active) continue;
+        const pr = a.life / a.maxLife;
+        const alpha = (1 - pr) * 0.34;
+        const sc = 1 - pr * 0.16;
+        ctx.save();
+        ctx.globalAlpha = Math.max(0, alpha);
+        ctx.translate(a.x, a.y);
+        ctx.rotate(a.angle);
+        ctx.scale(sc, sc);
+        ctx.fillStyle = a.color;
+        if (a.type === 'yellow') {
+          ctx.beginPath();
+          ctx.moveTo(0, -a.radius * 1.12);
+          ctx.lineTo(a.radius * 1.0, a.radius * 0.72);
+          ctx.lineTo(-a.radius * 1.0, a.radius * 0.72);
+          ctx.closePath();
+          ctx.fill();
+        } else {
+          ctx.beginPath();
+          ctx.arc(0, 0, a.radius, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+    },
+
     renderGroundDebris(ctx) {
-      // Render charred ground blast craters beneath debris
       for (let i = 0; i < scorchPool.length; i++) {
         const s = scorchPool[i];
         if (!s.active) continue;
@@ -531,6 +727,16 @@ window.AB.Particles = (function () {
           ctx.strokeStyle = p.color;
           ctx.lineWidth = Math.max(1.5, (1 - progress) * 8);
           ctx.stroke();
+        } else if (p.kind === 'note') {
+          ctx.translate(p.x, p.y);
+          ctx.font = '800 18px "Plus Jakarta Sans", sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.lineWidth = 3;
+          ctx.strokeStyle = p.stroke || '#18181B';
+          ctx.strokeText('♪', 0, 0);
+          ctx.fillStyle = p.color;
+          ctx.fillText('♪', 0, 0);
         } else if (p.kind === 'smoke') {
           ctx.beginPath();
           ctx.arc(p.x, p.y, Math.max(1, curSize), 0, Math.PI * 2);
@@ -552,7 +758,6 @@ window.AB.Particles = (function () {
           ctx.fillStyle = p.color;
           ctx.fill();
         } else {
-          // shard
           ctx.translate(p.x, p.y);
           ctx.rotate(p.angle);
           const w = curSize * p.aspect;
@@ -579,7 +784,6 @@ window.AB.Particles = (function () {
         ctx.globalAlpha = Math.max(0, alpha);
         ctx.translate(c.x, c.y);
         ctx.scale(sc, sc);
-        // Jagged 10-point comic burst polygon
         ctx.beginPath();
         const spikes = 10;
         for (let k = 0; k < spikes * 2; k++) {
@@ -605,12 +809,11 @@ window.AB.Particles = (function () {
         ctx.restore();
       }
 
-      // Render floating score popups on top
+      // Render coalesced, safe-zone-clamped floating score popups
       for (let i = 0; i < textPool.length; i++) {
         const t = textPool[i];
         if (!t.active) continue;
         const progress = t.life / t.maxLife;
-        // EaseOutBack pop-in during first 18% of lifetime
         let popScale = 1;
         if (progress < 0.18) {
           const u = progress / 0.18;
@@ -618,7 +821,7 @@ window.AB.Particles = (function () {
           const c3 = c1 + 1;
           popScale = 1 + c3 * Math.pow(u - 1, 3) + c1 * Math.pow(u - 1, 2);
         }
-        const alpha = progress < 0.65 ? 1 : 1 - (progress - 0.65) / 0.35;
+        const alpha = progress < 0.68 ? 1 : 1 - (progress - 0.68) / 0.32;
 
         ctx.save();
         ctx.globalAlpha = Math.max(0, Math.min(1, alpha));

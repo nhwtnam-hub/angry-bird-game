@@ -54,17 +54,73 @@ window.AB.CONFIG = {
     SLOWMO_TRIGGER_DIST: 118,
     SLOWMO_MIN_SPEED: 8.5,
     SHAKE_DECAY: 0.88,
-    SHAKE_MAX: 24,
+    SHAKE_MAX: 22,
+    SHAKE_ROT_MAX: 0.022,
     SQUASH_DECAY: 0.84,
     PARTICLE_POOL_SIZE: 460,
     GROUND_DEBRIS_POOL_SIZE: 120,
     FLOATING_TEXT_POOL_SIZE: 48,
+    AFTERIMAGE_POOL_SIZE: 28,
+    POPUP_COALESCE_RADIUS: 82,
+    POPUP_COALESCE_WINDOW_SEC: 0.34,
     SETTLE_VELOCITY_THRESHOLD: 0.32,
     SETTLE_ANGULAR_THRESHOLD: 0.04,
     SETTLE_REQUIRED_FRAMES: 48,
     MAX_FLIGHT_MS: 9500,
     POST_IMPACT_TIMEOUT_MS: 4200,
   },
+
+  // Tiered directional camera kick profiles (priority + stacking cap, zero drift)
+  SHAKE_TIERS: {
+    light: { amp: 4.5, durMs: 140, rot: 0.004, freq: 38, priority: 1 },
+    heavy: { amp: 9.5, durMs: 220, rot: 0.0085, freq: 30, priority: 2 },
+    explosion: { amp: 16.5, durMs: 360, rot: 0.015, freq: 24, priority: 3 },
+    seismic: { amp: 22, durMs: 500, rot: 0.022, freq: 20, priority: 4 },
+  },
+
+  // Era-inspired procedural audio bus contract
+  AUDIO: {
+    PROFILE: 'era-inspired-webaudio',
+    BGM_MODE: 'layered-adaptive',
+    MAX_VOICES_PER_TICK: 5,
+    REPEAT_COOLDOWN_MS: 48,
+    DEFAULT_SFX_VOL: 0.85,
+    DEFAULT_BGM_VOL: 0.65,
+    DUCK_FACTOR: 0.3,
+    DUCK_RELEASE_SEC: 0.45,
+    PRIORITY: {
+      CONTROL: 4,
+      EXPLOSION: 3,
+      PIG: 2,
+      BLOCK: 1,
+      AMBIENT: 0,
+    },
+  },
+
+  // Shared machine-readable visual contract (read by renderer & automated readability probes)
+  VISUAL_CONTRACT: {
+    paletteRoles: {
+      protagonist: '#D62828',
+      primaryTarget: '#73B838',
+      primaryHazard: '#D1493E',
+      primaryReward: '#FACC15',
+      uiSurface: '#FFF6DF',
+      uiInk: '#2C1609',
+      uiAccent: '#2EA822',
+    },
+    hudSafeTopPx: 88,
+    hudSafeBottomPx: 66,
+    popupMinWorldY: 118,
+    popupMaxWorldY: 740,
+  },
+
+  // Quick repeatable Missions for sustained progression & coin rewards
+  MISSIONS: [
+    { id: 'break_blocks', label: 'Phá hủy 24 khối công trình', target: 24, reward: 65, metric: 'blocksBroken' },
+    { id: 'pop_pigs', label: 'Hạ gục 8 heo xanh', target: 8, reward: 75, metric: 'pigsPopped' },
+    { id: 'chain_combo', label: 'Đạt chuỗi Combo ×5 trở lên', target: 5, reward: 85, metric: 'maxCombo' },
+    { id: 'boom_expert', label: 'Kích nổ 3 TNT hoặc đánh Chí Mạng', target: 3, reward: 95, metric: 'tntAndCrits' },
+  ],
 
   // Scoring, Coins & Destructometer rules
   SCORE: {

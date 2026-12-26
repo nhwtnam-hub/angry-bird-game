@@ -547,5 +547,138 @@ window.AB = window.AB || {};
         pig('small', 1765, 0),
       ],
     },
+
+    // =========================================================================
+    // LEVEL 9: Crystal Cavern (Ice Bridges + Double Spring Trick-Shot + Chain Trap!)
+    // =========================================================================
+    {
+      id: 9,
+      name: 'Hầm Mỏ Pha Lê',
+      subtitle: 'Tận dụng 2 bệ lò xo bật nảy và cắt dây xích phá sập hầm mỏ băng',
+      theme: 'night',
+      challenge: { type: 'cut_chain', label: 'Cắt đứt dây xích đá lăn giữa hầm băng' },
+      birds: ['blue', 'green', 'yellow', 'black', 'terence'],
+      stars: [40000, 58000, 74000],
+      focusX: 1410,
+      bumpers: [
+        bumper(890, 0, 82, 20, -0.24),
+        bumper(1055, 0, 76, 20, -0.18),
+      ],
+      chains: [
+        hangingBoulder(1455, 430, 115, 26),
+      ],
+      balloons: [
+        balloonTnt(1760, 355, 76, '#3B82F6'),
+      ],
+      banners: [
+        banner(1305, 258, '#0EA5E9'),
+      ],
+      blocks: [
+        // Front crystal barrier
+        block('ice', 1155, 0, 22, 118),
+        block('ice', 1155, 118, 22, 102),
+
+        // Left crystal cavern tower (flush masonry)
+        block('stone', 1245, 0, 24, 120),
+        block('stone', 1365, 0, 24, 120),
+        block('ice', 1305, 120, 148, 22),
+        block('ice', 1255, 142, 20, 96),
+        block('ice', 1355, 142, 20, 96),
+        block('wood', 1305, 238, 128, 20),
+        tnt(1305, 142),
+        boulder(1305, 258, 22),
+
+        // Center crystal plinth directly below hanging boulder
+        block('ice', 1455, 0, 118, 20),
+
+        // Right crystal vault
+        block('stone', 1545, 0, 26, 120),
+        block('stone', 1685, 0, 26, 120),
+        block('stone', 1615, 120, 170, 24),
+        block('ice', 1560, 144, 20, 96),
+        block('ice', 1670, 144, 20, 96),
+        block('ice', 1615, 240, 138, 20),
+        goldenEgg(1615, 260),
+      ],
+      pigs: [
+        pig('small', 1305, 0),
+        pig('medium', 1455, 20),
+        pig('medium', 1615, 0),
+        pig('small', 1615, 144),
+        pig('small', 1760, 0),
+      ],
+    },
+
+    // =========================================================================
+    // LEVEL 10: Golden Sky Fortress (Grand Finale — Full 7-Bird Squad + All Mechanics!)
+    // =========================================================================
+    {
+      id: 10,
+      name: 'Đế Chế Hoàng Kim',
+      subtitle: 'Đại chiến tổng lực — huy động đủ 7 chiến binh đánh sập kinh thành Vua Heo!',
+      theme: 'morning',
+      challenge: { type: 'max_birds', max: 4, label: 'Chinh phục kinh thành trong tối đa 4 chim' },
+      birds: ['terence', 'yellow', 'blue', 'white', 'green', 'black', 'red'],
+      stars: [52000, 74000, 96000],
+      focusX: 1450,
+      fans: [
+        fan(920, 0, 0.22, -1, 440, 112, 0.005),
+      ],
+      bumpers: [
+        bumper(1035, 0, 78, 20, -0.22),
+      ],
+      chains: [
+        hangingBoulder(1258, 430, 110, 24),
+      ],
+      balloons: [
+        balloonTnt(1805, 370, 74, '#F59E0B'),
+      ],
+      banners: [
+        banner(1185, 236, '#DC2626'),
+        banner(1415, 422, '#EAB308'),
+        banner(1605, 422, '#EAB308'),
+      ],
+      blocks: [
+        // Forward watchtower
+        block('wood', 1145, 0, 22, 114),
+        block('wood', 1225, 0, 22, 114),
+        block('wood', 1185, 114, 108, 20),
+        block('ice', 1145, 134, 18, 84),
+        block('ice', 1225, 134, 18, 84),
+        block('ice', 1185, 218, 104, 18),
+        tnt(1185, 134),
+
+        // Grand Imperial Citadel — Ground Floor (3 flush stone bays)
+        block('stone', 1300, 0, 26, 124),
+        block('stone', 1440, 0, 26, 124),
+        block('stone', 1580, 0, 26, 124),
+        block('stone', 1720, 0, 26, 124),
+        block('stone', 1364, 124, 148, 24),
+        block('stone', 1510, 124, 136, 24),
+        block('stone', 1656, 124, 148, 24),
+        tnt(1370, 0),
+        tnt(1650, 0),
+
+        // Second Floor — Royal Guard Hall
+        block('wood', 1340, 148, 24, 118),
+        block('wood', 1510, 148, 24, 118),
+        block('wood', 1680, 148, 24, 118),
+        block('wood', 1423, 266, 170, 22),
+        block('wood', 1597, 266, 170, 22),
+
+        // Third Floor — Crystal Throne Spire
+        block('ice', 1415, 288, 20, 112),
+        block('ice', 1605, 288, 20, 112),
+        block('stone', 1510, 400, 226, 22),
+        goldenEgg(1510, 422),
+      ],
+      pigs: [
+        pig('small', 1185, 0),
+        pig('medium', 1510, 0),
+        pig('medium', 1425, 148),
+        pig('medium', 1595, 148),
+        pig('king', 1510, 288),
+      ],
+    },
   ];
 })();
